@@ -81,7 +81,7 @@ def comic_order(cfg: Any, topic: str, n: int = 1, post: bool = True, day: dt.dat
                                               'title': topic[:100], 'topic_kind': 'illustrated',
                                               'recipe_id': 'ai_image_story', 'post': post,
                                               'created': dt.datetime.now().isoformat(timespec='seconds')})
-    return ids
+    return [str(i) for i in ids]
 
 
 def documentary_order(cfg: Any, topic: str, n: int, post: bool, seconds: int | None, profile_name: str,

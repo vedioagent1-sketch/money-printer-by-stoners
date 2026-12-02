@@ -11,10 +11,12 @@ from __future__ import annotations
 import datetime as dt
 import json
 import os
+import sys
 import shutil
 import subprocess
 import threading
 from pathlib import Path
+from typing import Any
 
 from sections.ui.http import HttpError
 
@@ -41,24 +43,38 @@ def _files() -> tuple[Path, Path]:
     return d / 'assistant_claude.json', d / 'assistant_claude.log'
 
 
-def _read(p: Path, default):
+def _read(p: Path, default: Any) -> Any:
     try:
         return json.loads(p.read_text(encoding='utf-8'))
     except (OSError, ValueError):
         return default
 
 
-def _write(p: Path, data) -> None:
+def _write(p: Path, data: Any) -> None:
     tmp = p.with_suffix(p.suffix + '.tmp')
     tmp.write_text(json.dumps(data, indent=1, ensure_ascii=False), encoding='utf-8')
     tmp.replace(p)
 
 
-def _alive(pid) -> bool:
+def _alive(pid: Any) -> bool:
+    """Is the Claude process of this chat still running? Linux, Mac and Windows (on Windows os.kill(pid, 0) would
+    send Ctrl+C instead of checking, so it asks tasklist)."""
     try:
-        os.kill(int(pid), 0)
-        return 'claude' in Path(f'/proc/{int(pid)}/cmdline').read_bytes().decode(errors='ignore')
-    except (OSError, ValueError, TypeError):
+        pid = int(pid)
+    except (ValueError, TypeError):
+        return False
+    try:
+        if sys.platform == 'win32':
+            out = subprocess.run(['tasklist', '/FI', f'PID eq {pid}', '/NH', '/FO', 'CSV'], capture_output=True,
+                                 text=True, timeout=10).stdout
+            return 'claude' in out.lower()
+        os.kill(pid, 0)
+        cmdline = Path(f'/proc/{pid}/cmdline')
+        if cmdline.exists():                       # Linux: make sure the pid was not reused by another program
+            return 'claude' in cmdline.read_bytes().decode(errors='ignore')
+        out = subprocess.run(['ps', '-p', str(pid), '-o', 'command='], capture_output=True, text=True, timeout=10).stdout
+        return 'claude' in out
+    except (OSError, subprocess.SubprocessError):
         return False
 
 
@@ -67,8 +83,9 @@ def _short(x: str, n: int) -> str:
     return x if len(x) <= n else x[:n - 1] + '…'
 
 
-def _events(log: Path) -> tuple[list[str], dict]:
-    lines, result = [], {}
+def _events(log: Path) -> tuple[list[str], dict[str, Any]]:
+    lines: list[str] = []
+    result: dict[str, Any] = {}
     try:
         raw = log.read_text(encoding='utf-8', errors='ignore').splitlines()[-1500:]
     except OSError:
@@ -90,7 +107,7 @@ def _events(log: Path) -> tuple[list[str], dict]:
     return lines, result
 
 
-def chat() -> dict:
+def chat() -> dict[str, Any]:
     state_f, log = _files()
     st = _read(state_f, {'messages': []})
     running = _alive(st.get('pid'))
@@ -105,7 +122,7 @@ def chat() -> dict:
     return {'messages': st['messages'][-40:], 'thinking': running, 'working': lines[-3:] if running else []}
 
 
-def say(body: dict) -> dict:
+def say(body: dict[str, Any]) -> dict[str, Any]:
     text = str(body.get('text') or '').strip()
     if not 1 <= len(text) <= 4000:
         raise HttpError(422, 'write a message (up to 4000 characters)')
@@ -127,7 +144,7 @@ def say(body: dict) -> dict:
     return chat()
 
 
-def clear() -> dict:
+def clear() -> dict[str, Any]:
     state_f, _ = _files()
     st = _read(state_f, {'messages': []})
     if _alive(st.get('pid')):
