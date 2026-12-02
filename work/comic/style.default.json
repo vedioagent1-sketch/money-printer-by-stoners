@@ -1,0 +1,33 @@
+{
+ "channel": "YOUR CHANNEL NAME",
+ "youtube_channel_id": "",
+ "promise": "What the channel is about",
+ "formats": [
+  {
+   "name": "Long video",
+   "how_often": "2 a week (Monday and Thursday)",
+   "length": "8-10 minutes, 16:9",
+   "content": "One character's whole story told in 8-12 chapters",
+   "captions": "None on screen - separate subtitle file (.srt) uploaded to YouTube"
+  },
+  {
+   "name": "Shorts",
+   "how_often": "3 a day (09:00, 14:00, 19:00)",
+   "length": "45-60 seconds, vertical",
+   "content": "Each chapter of a long video as its own Short with its own hook",
+   "captions": "Word by word: white, black outline, the spoken word on a red box"
+  }
+ ],
+ "look": "Painted cinematic comic illustration (ink outlines, cel shading, muted palette); original characters, no Marvel/DC likeness or costumes; full pictures, never cropped faces",
+ "motion": "Fast cuts every 2-3 s, slow camera moves, AI animation clips for action moments, effects (sparks, smoke, embers, debris)",
+ "text_on_screen": "Hook title at the start, slam-in callout words with coloured bars; no yellow",
+ "voice": "Kokoro 'Michael' narration at 1.15x speed",
+ "music": "Quiet ambient bed under the voice",
+ "research": "Every fact from 2+ sources, original comics only (no film details); one clearly labelled 'what if' allowed",
+ "pictures_from": "Your ChatGPT (BrowserOS); animation from Codex when available",
+ "disclosures": "Creator/owner credit, 'not affiliated', 'original illustration', AI assistance; YouTube 'AI was used' = Yes",
+ "reference_channels": [
+  "Rover Explains",
+  "Born in Lore"
+ ]
+}

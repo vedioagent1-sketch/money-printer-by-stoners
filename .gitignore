@@ -1,0 +1,42 @@
+# personal settings and secrets - never commit
+config.local.json
+secrets.local.json
+*.local.json
+*.local.md
+.env
+*.key
+neo_mcp.json
+# generated media, logs and data
+outputs/
+work/sources/
+work/music/
+*.mp4
+*.wav
+*.mp3
+*.jpg
+*.png
+!docs/*.jpg
+!docs/*.png
+settings.json
+*.jsonl
+perf_snapshot.json
+Channel_Performance.md
+Factory_*.json
+posted.json
+# python / tools
+__pycache__/
+.venv/
+work/comic_pipeline/
+# dashboard owner key verifier (sections/ui/security.py)
+dashboard_owner.json
+
+# map outlines downloaded by the installer (Natural Earth)
+work/mapdata/
+*.log
+.coverage
+.pytest_cache/
+.mypy_cache/
+# guide images live in docs/ (allowed above for docs/*); also allow docs/images/
+!docs/images/*.png
+!docs/images/*.gif
+!docs/images/*.svg

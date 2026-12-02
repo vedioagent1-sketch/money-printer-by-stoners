@@ -1,0 +1,176 @@
+"""Real-browser tests of the dashboard (Phase 7): a real server on a free port, fixture data, the owner login, and
+Chromium driven by Playwright. Nothing posts: posting code is never called and the release guard refuses anyway.
+Fixtures: tests/browser/conftest.py."""
+import json
+import time
+
+import pytest
+
+pytest.importorskip('playwright.sync_api')
+
+from sections.ui import context, security  # noqa: E402
+from studio import preflight  # noqa: E402
+from tests.browser.conftest import DAY, EVIL, login  # noqa: E402
+
+def test_login_wrong_key_then_overview(site, page):
+    page.goto(site.url + '/')
+    page.wait_for_url('**/login')
+    page.get_by_label('Owner key').fill('wrong')
+    page.get_by_role('button', name='Log in').click()
+    page.get_by_text('wrong owner key').wait_for()
+    login(site, page)
+    assert page.locator('nav a[aria-current="page"]').inner_text() == 'Overview'
+    assert page.errors == []
+
+
+def test_injected_title_is_text_and_deep_links_work(site, page):
+    login(site, page)
+    page.goto(site.url + '/#/video/S20991231_1')
+    page.get_by_role('heading', level=1).wait_for()
+    assert page.get_by_role('heading', level=1).inner_text() == EVIL
+    assert page.evaluate('window.__xss') is None and page.locator('main img').count() == 0
+    page.goto(site.url + '/#/pipeline')
+    page.get_by_role('heading', name='Production pipeline').wait_for()
+    page.go_back()
+    page.get_by_role('heading', name=EVIL).wait_for()
+    assert page.errors == []
+
+
+def test_release_center_approve_and_stale_conflict(site, page):
+    login(site, page)
+    page.goto(site.url + '/#/releases')
+    row = page.locator('tbody tr', has_text='S20991231_1')
+    row.wait_for()
+    page.once('dialog', lambda d: d.accept())
+    row.get_by_role('button', name='Approve for YouTube').click()
+    row.locator('.chip', has_text='approved').wait_for()
+    folder = site.root / 'Daily' / DAY / 'S20991231_1'
+    assert preflight.approved(folder, 'youtube')
+    (folder / 'video.mp4').write_bytes(b'rendered again while the page was open')
+    row.get_by_role('button', name='Revoke approval').click()
+    page.locator('main').get_by_text('this video changed since you looked at it').wait_for()
+    assert preflight.decision(folder, 'youtube')['decision'] == 'approved'          # nothing changed on a stale view
+    assert page.errors == []
+
+
+def test_automatic_mode_needs_confirmation(site, page):
+    login(site, page)
+    page.goto(site.url + '/#/releases')
+    auto = page.locator('input[name="mode-youtube"][value="auto"]')
+    auto.wait_for()
+    page.once('dialog', lambda d: d.dismiss())
+    auto.check()
+    page.wait_for_timeout(500)
+    from studio import platforms
+    cfg = type('C', (), {'root': site.root})
+    assert platforms.load(cfg)['youtube']['approve'] == 'each'
+    page.once('dialog', lambda d: d.accept())
+    page.locator('input[name="mode-youtube"][value="auto"]').check()
+    page.get_by_text('YouTube: automatic after all checks').wait_for()
+    assert platforms.load(cfg)['youtube']['approve'] == 'auto'
+    page.locator('input[name="mode-youtube"][value="each"]').check()
+    page.get_by_text('YouTube: waits for your approval').wait_for()
+
+
+def test_emergency_stop_banner_on_every_screen(site, page):
+    login(site, page)
+    page.once('dialog', lambda d: d.accept('browser test'))
+    page.get_by_role('button', name='⛔ Stop all publishing').click()
+    page.get_by_role('alert').filter(has_text='Publishing is STOPPED').wait_for()
+    assert preflight.stopped(context.current())['reason'] == 'browser test'
+    page.goto(site.url + '/#/quality')
+    page.get_by_role('alert').filter(has_text='browser test').wait_for()
+    page.get_by_role('button', name='▶ Resume publishing').click()
+    page.locator('#stopped').wait_for(state='hidden')      # (wait_for_function would need eval: the CSP forbids it)
+    assert preflight.stopped(context.current()) is None
+
+
+def test_quality_and_repair(site, page):
+    login(site, page)
+    page.goto(site.url + '/#/quality')
+    page.get_by_text('Opening <b>mismatch</b>').wait_for()                       # the gate's text, as text
+    page.goto(site.url + '/#/video/S20991231_2')
+    retry = page.get_by_role('button', name='Retry the stuck stages')
+    retry.wait_for()
+    page.once('dialog', lambda d: d.accept())
+    retry.click()
+    page.get_by_text('Done: review').wait_for()
+    st = json.loads((site.root / 'Daily' / DAY / 'S20991231_2' / 'state.json').read_text())
+    assert st['stages']['review']['status'] == 'pending' and st['stages']['render']['status'] == 'done'
+    assert page.get_by_role('button', name='Technical QC alone').is_disabled()
+
+
+def test_theme_keyboard_and_small_screens(site, page):
+    login(site, page)
+    page.get_by_label('Theme').select_option('dark')
+    page.reload()
+    page.get_by_role('heading', name='Overview').wait_for()
+    assert page.evaluate("document.documentElement.dataset.theme") == 'dark'
+    assert page.evaluate("getComputedStyle(document.body).backgroundColor") == 'rgb(16, 20, 28)'
+    page.get_by_label('Theme').select_option('system')
+    skip = page.get_by_role('link', name='Skip to content')
+    skip.focus()
+    assert skip.bounding_box()['x'] >= 0                          # visible when focused
+    page.keyboard.press('Enter')
+    page.wait_for_url(lambda url: url.endswith('#/overview'))       # the skip link keeps the screen (was: Not found)
+    assert page.get_by_role('heading', name='Not found').count() == 0
+    assert page.evaluate("document.querySelector('main').contains(document.activeElement)")
+    page.keyboard.press('Tab')                                    # keyboard focus continues inside the content
+    assert page.evaluate("document.querySelector('main').contains(document.activeElement)")
+    page.get_by_role('link', name='Release center').focus()
+    page.keyboard.press('Enter')
+    page.get_by_role('heading', name='Release center').wait_for()
+    for width in (320, 768):
+        page.set_viewport_size({'width': width, 'height': 800})
+        for route in ('/#/overview', '/#/releases', '/#/quality'):
+            page.goto(site.url + route)
+            page.wait_for_timeout(400)
+            assert page.evaluate("document.scrollingElement.scrollWidth <= document.scrollingElement.clientWidth + 1"), (width, route)
+
+
+def test_one_refresh_scheduler(site, page):
+    login(site, page)
+    calls = []
+    page.on('request', lambda r: calls.append((time.monotonic(), r.url)) if '/api/active' in r.url else None)
+    for route in ('/#/pipeline', '/#/releases', '/#/overview', '/#/quality', '/#/overview'):   # navigation must not add timers
+        page.goto(site.url + route)
+        page.wait_for_timeout(200)
+    calls.clear()
+    page.wait_for_timeout(9000)
+    times = [t for t, _ in calls]
+    assert len(times) <= 1, f'{len(times)} activity polls in 9 s while idle (expected every 15 s)'
+
+
+def test_session_end_returns_to_login(site, page):
+    login(site, page)
+    security.SESSIONS.clear()                                        # the server restarted / the session expired
+    page.goto(site.url + '/#/releases')
+    page.wait_for_url('**/login')
+
+
+def test_old_anchors_open_the_native_screens(site, page):
+    login(site, page)
+    for anchor, heading in (('start', 'Get started'), ('special', 'Special orders'), ('fixes', 'Repair center'), ('coming', 'Content planner')):
+        page.goto(site.url + '/#' + anchor)
+        page.get_by_role('heading', level=1, name=heading).wait_for()
+
+
+def test_unverified_editorial_hold_displays_findings_without_authorize(site, page):
+    from sections.writing import editorial_v2 as ed
+    from studio.state import read_json, write_json
+    folder = site.root / 'Daily' / DAY / 'S20991231_1'
+    state = read_json(folder / 'state.json')
+    state['stages']['editorial'] = {'status': 'failed'}
+    write_json(folder / 'state.json', state)
+    script = 'A disputed credit.'
+    write_json(folder / 'pro_job.json', {'script': script})
+    finding = {'severity': 'critical', 'kind': 'factual', 'quote': script, 'what': 'Credit is unsupported.'}
+    row = {'script_hash': ed.script_digest(script), 'script': script, 'critique': {'defects': [finding]},
+           'score': {'decision': 'REVISE', 'total': 63}}
+    write_json(folder / 'editorial_held.json', {'reviewer': {'critic_prompt': ed.CRITIC_REVISION}, 'rounds': [row]})
+    login(site, page)
+    page.goto(site.url + '/#/video/S20991231_1')
+    page.get_by_text('Original AI score: 63/100').wait_for()
+    assert page.get_by_text(ed.script_digest(script)).is_visible()
+    assert page.get_by_text('Credit is unsupported.', exact=False).is_visible()
+    assert page.get_by_role('button', name='Authorize exception').count() == 0

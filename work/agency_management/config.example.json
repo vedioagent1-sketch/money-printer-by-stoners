@@ -1,0 +1,7 @@
+{
+  "youtube_channel_id": "YOUR_YOUTUBE_CHANNEL_ID (starts with UC...)",
+  "tiktok_handle": "@your_tiktok_handle",
+  "channel_name": "Your Channel Name",
+  "elevenlabs_voice": "Name of your ElevenLabs voice (exactly as shown on the site)",
+  "studio_timezone": "Your YouTube Studio time zone as Studio shows it, e.g. GMT+0100 (or leave empty)"
+}

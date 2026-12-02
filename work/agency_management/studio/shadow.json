@@ -1,0 +1,17 @@
+{
+ "_comment": "Shadow run: works on outputs/Shadow, never uploads or posts, never writes into the live folders or the live log. Waits while the live factory renders (foreign_locks).",
+ "root": "outputs/Shadow",
+ "tiktok_root": "outputs/Shadow/TikTok",
+ "reserve_root": "outputs/Shadow/Reserve",
+ "legacy_log": "outputs/Shadow/_studio/legacy_log.jsonl",
+ "switches": {"publish": false, "tiktok": true, "tiktok_post": false, "writer": false, "mechanic": false},
+ "tiktok_flag": "",
+ "write_hour": 20,
+ "tick_seconds": 30,
+ "retry_backoff_minutes": 2,
+ "limit_wait_minutes": 60,
+ "max_extra_posts": 3,
+ "days_back": 1,
+ "foreign_locks": ["outputs/Daily/*/*/render.lock", "outputs/Extra/*/*/render.lock", "outputs/TikTok/*/render.lock"],
+ "mechanic": {"model": "claude-haiku-5-5", "effort": "low"}
+}

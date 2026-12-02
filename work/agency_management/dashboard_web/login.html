@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Money Printer by Stoners – log in</title>
+<link rel="stylesheet" href="/static/login.css">
+<link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+<script type="module" src="/static/login.js"></script>
+</head>
+<body>
+<main class="card">
+  <h1>Money Printer</h1>
+  <p>Paste your owner key. It was shown in the terminal when the key was made.</p>
+  <form id="login" novalidate>
+    <label for="key">Owner key</label>
+    <input id="key" name="key" type="password" autocomplete="current-password" spellcheck="false" required>
+    <button type="submit">Log in</button>
+    <p id="msg" role="status" aria-live="polite"></p>
+  </form>
+  <details>
+    <summary>No key, or lost it?</summary>
+    <p>In a terminal in the factory folder <code>work/agency_management</code>, run:</p>
+    <pre>python dashboard.py --new-owner-key</pre>
+    <p>It shows a new key once. Every open dashboard is logged out.</p>
+  </details>
+</main>
+</body>
+</html>

@@ -1,0 +1,18 @@
+{
+ "_comment": "Publishing-disabled production pilot (docs/dashboard/PILOT_PREP.md): own data in outputs/Pilot, never uploads or posts (publish and tiktok_post off; the emergency stop is also set for the pilot), German TikTok copies made but not posted, waits while the live factory renders.",
+ "root": "outputs/Pilot",
+ "tiktok_root": "outputs/Pilot/TikTok",
+ "reserve_root": "outputs/Pilot/Reserve",
+ "legacy_log": "outputs/Pilot/_studio/legacy_log.jsonl",
+ "pipelines": {"youtube": "youtube_pro", "tiktok": "tiktok_pro"},
+ "switches": {"publish": false, "tiktok": true, "tiktok_post": false, "writer": false, "mechanic": false},
+ "tiktok_flag": "",
+ "write_hour": 20,
+ "tick_seconds": 20,
+ "retry_backoff_minutes": 2,
+ "limit_wait_minutes": 60,
+ "max_extra_posts": 0,
+ "days_back": 1,
+ "foreign_locks": ["outputs/_studio/cpu_busy.lock", "outputs/Daily/*/*/render.lock", "outputs/Extra/*/*/render.lock", "outputs/TikTok/*/render.lock"],
+ "mechanic": {"model": "claude-haiku-5-5", "effort": "low"}
+}

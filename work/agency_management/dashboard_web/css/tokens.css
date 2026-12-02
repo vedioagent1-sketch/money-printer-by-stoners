@@ -1,0 +1,22 @@
+/* Design tokens. Light by default; dark follows the system unless the owner picked a theme. */
+:root {
+  color-scheme: light;
+  --bg: #f5f7fa; --surface: #ffffff; --surface-2: #eef2f7; --text: #1a2638; --muted: #4a5568; --border: #d0d7e2;
+  --accent: #2563eb; --accent-text: #ffffff; --success: #166534; --warning: #8a5300; --danger: #b42318; --info: #1e40af;
+  --focus: #2563eb; --radius: 10px; --space: 8px; --font: system-ui, -apple-system, "Segoe UI", Roboto, Ubuntu, sans-serif;
+  --mono: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --bg: #10141c; --surface: #1d2531; --surface-2: #263040; --text: #f1f5f9; --muted: #b6c2d1; --border: #33404f;
+    --accent: #70a8ff; --accent-text: #0b1220; --success: #86efac; --warning: #fcd34d; --danger: #ff8a80; --info: #93c5fd;
+    --focus: #70a8ff;
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #10141c; --surface: #1d2531; --surface-2: #263040; --text: #f1f5f9; --muted: #b6c2d1; --border: #33404f;
+  --accent: #70a8ff; --accent-text: #0b1220; --success: #86efac; --warning: #fcd34d; --danger: #ff8a80; --info: #93c5fd;
+  --focus: #70a8ff;
+}

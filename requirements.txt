@@ -1,0 +1,20 @@
+# video editor + QC + voice + picture matching (Python 3.11 - 3.13)
+# Windows: also install Microsoft "Visual C++ Redistributable" (x64) - the AI packages below cannot start without it
+numpy
+opencv-python
+pillow
+num2words
+onnxruntime
+faster-whisper==1.2.1
+av==16.1.0          # compatible decoder for timestamped narration
+torch
+torchaudio
+chatterbox-tts==0.1.3   # 0.1.4-0.1.6 need numpy<1.26 (no Python 3.12 build); 0.1.7 needs transformers 5. German voice files: install_assets.py
+setuptools<81       # Perth audio watermarking still imports pkg_resources
+transformers        # picture-to-sentence matching (SigLIP 2), depth for the 2.5D move
+huggingface_hub     # model downloads (install_assets.py)
+yt-dlp              # official film trailers for real movie clips in Shorts
+pytest              # the test suite (python -m pytest tests)
+soundfile>=0.12
+kokoro-onnx==0.4.7     # voice presets 3 and 4 (Kokoro v1.0, CPU, free) - Phase 8.10
+piper-tts==1.8.0       # voice preset 5 (Piper en_GB-cori-high, CPU, free)

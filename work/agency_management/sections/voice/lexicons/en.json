@@ -1,0 +1,118 @@
+{
+  "lang": "en",
+  "revision": 1,
+  "note": "Spoken forms only change what the voice model reads; captions and subtitles always keep the display spelling. status 'verified' needs a named reference AND a human listening check of the actual narration; until then every critical entry is 'unverified' and is flagged for listening.",
+  "entries": [
+    {
+      "display": "Haise",
+      "spoken": "Haze",
+      "kind": "name",
+      "critical": true,
+      "case": "exact",
+      "asr_equivalents": [
+        "Hayes",
+        "Haze",
+        "Hays",
+        "Haise"
+      ],
+      "evidence": "Fred Haise, Apollo 13 lunar module pilot; surname pronounced like 'haze' (NASA oral-history and broadcast usage). Needs a listener.",
+      "status": "unverified",
+      "revision": 1
+    },
+    {
+      "display": "Swigert",
+      "spoken": "Swy-gert",
+      "kind": "name",
+      "critical": true,
+      "case": "exact",
+      "asr_equivalents": [
+        "Swigert",
+        "Swygert",
+        "Swiggert"
+      ],
+      "evidence": "Jack Swigert, Apollo 13 command module pilot; first syllable rhymes with 'why' (broadcast usage). Needs a listener.",
+      "status": "unverified",
+      "revision": 1
+    },
+    {
+      "display": "Lovell",
+      "spoken": "Lovell",
+      "kind": "name",
+      "critical": true,
+      "case": "exact",
+      "asr_equivalents": [
+        "Lovell",
+        "Lovel",
+        "Loveall"
+      ],
+      "evidence": "Jim Lovell, commander; 'LUV-ul'. Model default reading kept (no respelling) until a listener objects.",
+      "status": "unverified",
+      "revision": 1
+    },
+    {
+      "display": "Aquarius",
+      "spoken": "Aquarius",
+      "kind": "name",
+      "critical": false,
+      "case": "exact",
+      "asr_equivalents": [
+        "Aquarius"
+      ],
+      "evidence": "Lunar module call sign; common English word.",
+      "status": "unverified",
+      "revision": 1
+    },
+    {
+      "display": "NASA",
+      "spoken": "NASA",
+      "kind": "acronym",
+      "critical": false,
+      "case": "exact",
+      "asr_equivalents": [
+        "NASA",
+        "Nasa"
+      ],
+      "evidence": "Read as a word, not spelled out.",
+      "status": "unverified",
+      "revision": 1
+    },
+    {
+      "display": "CO2",
+      "spoken": "carbon dioxide",
+      "kind": "term",
+      "critical": true,
+      "case": "exact",
+      "asr_equivalents": [],
+      "evidence": "Chemical formula is never read letter by letter in narration.",
+      "status": "unverified",
+      "revision": 1
+    },
+    {
+      "display": "LiOH",
+      "spoken": "lithium hydroxide",
+      "kind": "term",
+      "critical": true,
+      "case": "exact",
+      "asr_equivalents": [],
+      "evidence": "Chemical formula of the scrubber canister absorbent.",
+      "status": "unverified",
+      "revision": 1
+    },
+    {
+      "display": "COSTAR",
+      "spoken": "Co-star",
+      "kind": "acronym",
+      "critical": true,
+      "case": "exact",
+      "asr_equivalents": [
+        "COSTAR",
+        "Costar",
+        "co-star",
+        "costar"
+      ],
+      "evidence": "Acronym of the Corrective Optics Space Telescope Axial Replacement, said like \"co-star\". Needs a listener.",
+      "status": "unverified",
+      "revision": 1
+    }
+  ]
+}

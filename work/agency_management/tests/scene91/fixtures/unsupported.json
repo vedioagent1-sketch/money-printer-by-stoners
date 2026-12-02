@@ -1,0 +1,250 @@
+{
+  "schemaVersion": 1,
+  "sceneId": "nested-easing",
+  "profile": "synthetic-v1",
+  "script": null,
+  "seed": 1,
+  "fps": [
+    30,
+    1
+  ],
+  "canvas": [
+    540,
+    960
+  ],
+  "frames": [
+    0,
+    20
+  ],
+  "narrationAnchors": [],
+  "intent": "Verify camera, foreground motion, masking and hold",
+  "emotionalTurn": null,
+  "capabilities": [
+    "flat-rect",
+    "camera-translate",
+    "local-alpha-mask",
+    "source-over"
+  ],
+  "fallback": "hold-job",
+  "camera": {
+    "position": [
+      [
+        0,
+        [
+          0,
+          0
+        ]
+      ],
+      [
+        10,
+        [
+          0.1,
+          0
+        ]
+      ],
+      [
+        19,
+        [
+          0.1,
+          0
+        ]
+      ]
+    ]
+  },
+  "layers": [
+    {
+      "id": "background",
+      "type": "flat-rect",
+      "z": 0,
+      "frames": [
+        0,
+        20
+      ],
+      "size": [
+        0.8,
+        0.8
+      ],
+      "color": "#24405c",
+      "position": [
+        [
+          0,
+          [
+            0.1,
+            0.1
+          ]
+        ]
+      ],
+      "opacity": [
+        [
+          0,
+          1
+        ]
+      ]
+    },
+    {
+      "id": "foreground",
+      "type": "flat-rect",
+      "z": 1,
+      "frames": [
+        0,
+        20
+      ],
+      "size": [
+        0.2,
+        0.2
+      ],
+      "color": "#ffbf5d",
+      "position": [
+        [
+          0,
+          [
+            0.25,
+            0.5
+          ]
+        ],
+        [
+          10,
+          [
+            0.45,
+            0.5
+          ]
+        ],
+        [
+          19,
+          [
+            0.45,
+            0.5
+          ]
+        ]
+      ],
+      "opacity": [
+        [
+          0,
+          1
+        ],
+        [
+          10,
+          0.5
+        ],
+        [
+          19,
+          0.5
+        ]
+      ],
+      "mask": {
+        "space": "layer-local",
+        "rect": [
+          [
+            0,
+            [
+              0,
+              0,
+              0.5,
+              1
+            ]
+          ],
+          [
+            10,
+            [
+              0,
+              0,
+              1,
+              1
+            ]
+          ]
+        ],
+        "easing": "linear"
+      },
+      "easing": {
+        "position": "ease-in"
+      }
+    },
+    {
+      "id": "child",
+      "type": "flat-rect",
+      "z": 3,
+      "frames": [
+        0,
+        20
+      ],
+      "size": [
+        0.05,
+        0.035
+      ],
+      "color": "#e94253",
+      "parent": "foreground",
+      "position": [
+        [
+          0,
+          [
+            0.1,
+            0.19
+          ]
+        ]
+      ],
+      "scale": [
+        [
+          0,
+          [
+            1,
+            1
+          ]
+        ],
+        [
+          10,
+          [
+            1.5,
+            1
+          ]
+        ]
+      ],
+      "rotation": [
+        [
+          0,
+          0
+        ],
+        [
+          10,
+          32
+        ],
+        [
+          19,
+          32
+        ]
+      ],
+      "mask": {
+        "space": "remote-depth",
+        "rect": [
+          [
+            0,
+            [
+              0,
+              0,
+              1,
+              1
+            ]
+          ]
+        ]
+      }
+    }
+  ],
+  "defaults": {
+    "positionEasing": "linear",
+    "opacityEasing": "linear",
+    "origin": "top-left",
+    "rotation": 0,
+    "scale": [
+      1,
+      1
+    ],
+    "blend": "source-over",
+    "space": "normalized-2d",
+    "colorSpace": "linear-srgb",
+    "postLastKey": "hold"
+  },
+  "sound": [],
+  "rights": {
+    "source": "original procedural fixture",
+    "thirdPartyAssets": []
+  }
+}

@@ -1,0 +1,134 @@
+{
+  "lang": "de",
+  "revision": 1,
+  "note": "Sprechformen ändern nur, was das Sprachmodell liest; Untertitel behalten immer die Schreibweise des Skripts. 'verified' erst nach Referenz UND Hörprüfung der echten Sprachaufnahme durch eine deutschsprachige Person.",
+  "entries": [
+    {
+      "display": "Haise",
+      "spoken": "Hees",
+      "kind": "name",
+      "critical": true,
+      "case": "exact",
+      "asr_equivalents": [
+        "Haise",
+        "Hayes",
+        "Hees",
+        "Haze"
+      ],
+      "evidence": "Englischer Name, ausgesprochen wie engl. 'haze'; deutsche Umschrift 'Hees' (langes e). Hörprüfung nötig.",
+      "status": "unverified",
+      "revision": 1
+    },
+    {
+      "display": "Swigert",
+      "spoken": "Sweigert",
+      "kind": "name",
+      "critical": true,
+      "case": "exact",
+      "asr_equivalents": [
+        "Swigert",
+        "Sweigert",
+        "Schweigert"
+      ],
+      "evidence": "Englischer Name, erste Silbe wie engl. 'why'; deutsche Umschrift 'Swei-'. Hörprüfung nötig.",
+      "status": "unverified",
+      "revision": 1
+    },
+    {
+      "display": "Lovell",
+      "spoken": "Lowell",
+      "kind": "name",
+      "critical": true,
+      "case": "exact",
+      "asr_equivalents": [
+        "Lovell",
+        "Lowell",
+        "Lovel"
+      ],
+      "evidence": "Englischer Name 'LUV-ul'; ohne Umschrift liest das Modell ein deutsches v (f). Hörprüfung nötig.",
+      "status": "unverified",
+      "revision": 1
+    },
+    {
+      "display": "Mondfähre",
+      "spoken": "Mondfähre",
+      "kind": "term",
+      "critical": true,
+      "case": "exact",
+      "asr_equivalents": [
+        "Mondfähre",
+        "Mondfähren"
+      ],
+      "evidence": "Deutsches Wort (Lunar Module); keine Umschrift, aber kritischer Fachbegriff: Hörprüfung nötig.",
+      "status": "unverified",
+      "revision": 1
+    },
+    {
+      "display": "Houston",
+      "spoken": "Houston",
+      "kind": "name",
+      "critical": false,
+      "case": "exact",
+      "asr_equivalents": [
+        "Houston"
+      ],
+      "evidence": "Im Deutschen geläufig englisch ausgesprochen.",
+      "status": "unverified",
+      "revision": 1
+    },
+    {
+      "display": "NASA",
+      "spoken": "Nasa",
+      "kind": "acronym",
+      "critical": false,
+      "case": "exact",
+      "asr_equivalents": [
+        "NASA",
+        "Nasa"
+      ],
+      "evidence": "Als Wort gelesen.",
+      "status": "unverified",
+      "revision": 1
+    },
+    {
+      "display": "CO2",
+      "spoken": "Kohlendioxid",
+      "kind": "term",
+      "critical": true,
+      "case": "exact",
+      "asr_equivalents": [],
+      "evidence": "Formel wird in der Erzählung nie buchstabiert.",
+      "status": "unverified",
+      "revision": 1
+    },
+    {
+      "display": "USA",
+      "spoken": "U Es A",
+      "kind": "acronym",
+      "critical": false,
+      "case": "exact",
+      "asr_equivalents": [
+        "USA"
+      ],
+      "evidence": "Buchstabiert.",
+      "status": "unverified",
+      "revision": 1
+    },
+    {
+      "display": "COSTAR",
+      "spoken": "Ko-Star",
+      "kind": "acronym",
+      "critical": true,
+      "case": "exact",
+      "asr_equivalents": [
+        "COSTAR",
+        "Costar",
+        "co-star",
+        "costar"
+      ],
+      "evidence": "Akronym (Corrective Optics Space Telescope Axial Replacement), gesprochen wie engl. \"co-star\". Hörprüfung nötig.",
+      "status": "unverified",
+      "revision": 1
+    }
+  ]
+}

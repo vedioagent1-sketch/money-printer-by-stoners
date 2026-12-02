@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Money Printer by Stoners</title>
+<link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/static/css/tokens.css">
+<link rel="stylesheet" href="/static/css/layout.css">
+<link rel="stylesheet" href="/static/css/components.css">
+<link rel="stylesheet" href="/static/css/studio.css">
+<script type="module" src="/static/js/app.js"></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="topbar">
+  <strong class="brand">Money Printer <span class="brand-by">by Stoners</span></strong>
+  <span id="conn" class="muted small" role="status">Connecting…</span>
+  <span class="spacer"></span>
+  <label class="small">Theme
+    <select id="theme"><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select>
+  </label>
+  <button type="button" id="stop">⛔ Stop all publishing</button>
+  <button type="button" id="logout" class="ghost">Log out</button>
+</header>
+<div id="stopped" class="banner" role="alert" hidden>Publishing is STOPPED<span id="stopped-reason"></span> – nothing is posted on any platform until you resume.</div>
+<div class="shell">
+  <nav id="nav" aria-label="Main"></nav>
+  <main id="main" tabindex="-1"></main>
+</div>
+<div id="announcer" class="sr-only" aria-live="polite"></div>
+</body>
+</html>

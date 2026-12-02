@@ -1,0 +1,11 @@
+{
+  "workspace": "C:/path/to/project",
+  "ffmpeg": "C:/path/to/ffmpeg/bin/ffmpeg.exe",
+  "ffprobe": "C:/path/to/ffmpeg/bin/ffprobe.exe",
+  "font": "C:/path/to/fonts/Anton-Regular.ttf",
+  "python_media": "C:/path/to/project/work/comic_pipeline/.venv/Scripts/python.exe",
+  "whisper_model": "C:/path/to/whisper/model (faster-whisper, English)",
+  "whisper_model_multi": "C:/path/to/whisper/model (faster-whisper, multilingual)",
+  "pexels_key": "FREE key from https://www.pexels.com/api/ (optional)",
+  "pixabay_key": "FREE key from https://pixabay.com/api/docs/"
+}

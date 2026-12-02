@@ -1,0 +1,61 @@
+# Runs the test suite on Linux and Windows for every push and pull request. macOS is optional: this account gets no
+# macOS runner (the job waited and was cancelled on every run, main included), so it runs only when started by hand
+# (Actions -> tests -> Run workflow -> tick "Also run on macOS") once macOS minutes are available.
+# Light install: the tests use fake AI, fake archives and fake workers, so the 3 GB of models are not needed.
+name: tests
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      macos:
+        description: 'Also run on macOS (needs macOS runner minutes on the account)'
+        type: boolean
+        default: false
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(github.event_name == 'workflow_dispatch' && inputs.macos && '["ubuntu-latest", "windows-latest", "macos-latest"]' || '["ubuntu-latest", "windows-latest"]') }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: FFmpeg (Windows)
+        if: runner.os == 'Windows'
+        uses: FedericoCarboni/setup-ffmpeg@v3
+      - name: FFmpeg (Linux, from the system packages)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+      - name: FFmpeg (Mac, as users install it)
+        if: runner.os == 'macOS'
+        run: brew install ffmpeg
+      - name: Python packages (light)
+        run: python -m pip install pytest numpy pillow opencv-python-headless num2words soundfile ruff mypy coverage
+      - name: Browser tests setup (Linux, development dependency only)
+        if: runner.os == 'Linux'
+        run: |
+          python -m pip install playwright==1.65.2
+          python -m playwright install --with-deps chromium
+      - name: Fonts and settings
+        run: python work/agency_management/install_assets.py --only fonts
+      - name: Section lint and types
+        working-directory: work/agency_management
+        run: |
+          python -m ruff check --select E9,F,E722 sections
+          python -m mypy --strict sections
+      - name: Tests and section coverage
+        working-directory: work/agency_management
+        run: |
+          python -m coverage run --source=sections -m pytest -q tests -p no:cacheprovider --kernel-oom
+          python -m coverage json -o section-coverage.json
+          python -m sections.coverage_floor section-coverage.json
+      - name: Launcher check (Linux and Mac)
+        if: runner.os != 'Windows'
+        working-directory: work/agency_management
+        run: |
+          for f in ../../install.sh ../../start.sh ../../Install.command ../../Start.command; do bash -n "$f"; done
