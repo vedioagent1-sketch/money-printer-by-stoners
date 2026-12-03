@@ -173,6 +173,9 @@ def _timeline(chapter, words, duration, scenes):
         if next(iter(indices.values())) != 0:
             raise ValueError('the first cue must start at the first word')
         for key, index in indices.items():
+            # The first shot starts at frame zero regardless of speech alignment.
+            if index == 0:
+                continue
             if float(words[index]['start']) >= end and chapter.get('min_opening_shots'):
                 continue
             if words[index].get('measured') is not True or float(words[index]['start']) >= end:
@@ -204,6 +207,42 @@ def _timeline(chapter, words, duration, scenes):
     middle = [c for c in candidates if end * .27 <= c[1] < end * .64]
     ordered = [early[0], late[-1], *middle[:1]]
     return end, chosen, ordered
+
+
+def _repair_opening_cut(chapter, words, duration, scenes):
+    """Try nearby measured cues while keeping the narration and shot sequence."""
+    import longform
+
+    if not chapter.get('measured_cues'):
+        return None
+    indices = longform.cue_indices(chapter)
+    if len(words) != len(chapter['text'].split()):
+        return None
+    end = _select_end(chapter, words, duration)
+    tokens = chapter['text'].split()
+    positions = list(indices.values())
+    options = []
+    for slot, (key, index) in enumerate(indices.items()):
+        original = float(words[index]['start'])
+        if slot == 0 or original >= end:
+            continue
+        after = positions[slot + 1] if slot + 1 < len(positions) else len(words)
+        for candidate in range(positions[slot - 1] + 1, after):
+            start = float(words[candidate]['start'])
+            if candidate != index and words[candidate].get('measured') is True and start < end:
+                distance = abs(start - original)
+                if distance <= .75:
+                    options.append((distance, key, candidate))
+    for _, key, candidate in sorted(options)[:64]:
+        for length in range(2, min(12, len(tokens) - candidate) + 1):
+            phrase = ' '.join(tokens[candidate:candidate + length])
+            revised = {**chapter, 'cues': {**chapter['cues'], key: phrase}}
+            try:
+                result = _timeline(revised, words, duration, scenes)
+            except ValueError:
+                continue
+            return revised, result, key
+    return None
 
 
 def probe_motion(path, seconds):
@@ -296,7 +335,22 @@ def screen(folder, script, scenes, *, clip_budget, draw, generate, progress, dra
             raise ValueError('invalid opening chapter id')
         progress('Screening the first chapter narration before bulk picture generation')
         words, duration, voice_paths = _voice(folder, script, chapter)
-        end, timeline, candidates = _timeline(chapter, words, float(duration), scenes)
+        duration = float(duration)
+        try:
+            end, timeline, candidates = _timeline(chapter, words, duration, scenes)
+        except ValueError as original:
+            try:
+                repair = _repair_opening_cut(chapter, words, duration, scenes)
+            except ValueError:
+                raise original from None
+            if repair is None:
+                raise
+            revised, (end, timeline, candidates), key = repair
+            updated = {**script, 'chapters': [revised, *script['chapters'][1:]]}
+            write_json(folder / 'script.json', updated)
+            script.update(updated)
+            chapter = revised
+            progress(f'Repaired opening cut {key} using measured narration timing')
     except (OSError, ValueError, TypeError, KeyError, IndexError, subprocess.SubprocessError) as exc:
         _failure(folder, f'cannot qualify the opening timing: {str(exc)[:370]}')
 

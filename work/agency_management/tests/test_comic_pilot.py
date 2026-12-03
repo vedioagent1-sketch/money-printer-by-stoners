@@ -241,3 +241,44 @@ def test_incomplete_evidence_manifest_cannot_qualify(tmp_path, monkeypatch):
     del report['inputs']['animation-test/mp4/A6.mp4']
     write_json(tmp_path/pilot.REPORT,report)
     assert not pilot.valid_pass(tmp_path,script)
+
+
+def test_opening_starts_at_zero_even_when_first_word_is_unmeasured(tmp_path):
+    script, scenes, words = fixture(tmp_path)
+    chapter = script['chapters'][0]
+    chapter.update(measured_cues=True, min_opening_shots=7)
+    for word in words[1:]:
+        word['measured'] = True
+
+    stage._lib()
+    _, timeline, _ = pilot._timeline(chapter, words, 42.1, scenes)
+    assert timeline[0][:2] == ('A1', 0.0)
+
+    del words[10]['measured']
+    with pytest.raises(ValueError, match='A2: cue is unmeasured'):
+        pilot._timeline(chapter, words, 42.1, scenes)
+
+
+def test_opening_cut_repair_rechecks_the_same_quality_limits(tmp_path):
+    script, scenes, words = fixture(tmp_path)
+    chapter = script['chapters'][0]
+    chapter.update(measured_cues=True, min_opening_shots=7, max_shot_seconds=4.25)
+    for word in words:
+        word['measured'] = True
+    words[49]['start'] = 19.8
+    words[50]['start'] += .35
+
+    stage._lib()
+    with pytest.raises(ValueError, match='shot A5'):
+        pilot._timeline(chapter, words, 42.1, scenes)
+
+    revised, (end, shots, actions), key = pilot._repair_opening_cut(chapter, words, 42.1, scenes)
+    assert key == 'A6'
+    assert revised['text'] == chapter['text']
+    assert revised['art'] == chapter['art']
+    assert end == 25.1
+    assert all(stop - start <= 4.25 for _, start, stop in shots)
+    assert [a[0] for a in actions] == ['A1', 'A6', 'A3']
+
+    words[49].pop('measured')
+    assert pilot._repair_opening_cut(chapter, words, 42.1, scenes) is None
