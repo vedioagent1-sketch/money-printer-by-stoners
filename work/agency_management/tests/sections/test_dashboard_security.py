@@ -69,6 +69,9 @@ def test_private_pages_api_and_media_need_a_session(server):
     assert status == 200 and headers['Content-Type'].startswith('text/html')
     assert call(server, 'GET', '/static/login.js')[0] == 200
     assert call(server, 'GET', '/static/login.css')[0] == 200
+    status, headers, _ = call(server, 'GET', '/static/css/factory-brand.css')
+    assert status == 200 and headers['Content-Type'].startswith('text/css')
+    assert call(server, 'GET', '/static/css/studio.css')[1]['Location'] == '/login'
 
 
 def test_login_cookie_and_logout(server):

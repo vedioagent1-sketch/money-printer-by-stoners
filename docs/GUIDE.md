@@ -1,7 +1,8 @@
 # Getting started
 
 From a fresh computer to your first video in seven steps. Everything after the install happens in your browser, on
-the dashboard's **My channel** page. Until you go live, that page is all you see.
+the dashboard's **My channel** page. The dashboard, setup and login share the Factory Floor style. The dashboard
+defaults to Dark, and you can also select Light or System from the theme menu.
 
 <p align="center"><img src="images/setup-walkthrough.gif" alt="The seven setup steps" width="90%"></p>
 
@@ -84,6 +85,8 @@ it names, or render again). When it passes, watch it right there and press **I w
 Check the summary and press **Go live**. My channel becomes your channel's home: what is being made, what waits
 for you, what was posted. The full dashboard (Live work, Production pipeline, Release center, Repair center,
 Platform settings) opens up.
+
+<img src="images/dashboard-overview.png" alt="The full dashboard overview after setup" width="100%">
 
 <img src="images/setup-7-go-live.png" alt="Step 7: review the settings before going live" width="90%">
 

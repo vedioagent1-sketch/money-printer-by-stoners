@@ -1,0 +1,13 @@
+:root {
+  --factory-canvas: #111015;
+  --factory-panel: #1a1720;
+  --factory-raised: #211c28;
+  --factory-ink: #f8f0fb;
+  --factory-muted: #bcb2c8;
+  --factory-violet: #b798fa;
+  --factory-lime: #e6ff76;
+  --factory-line: #ffffff26;
+  --factory-glow: radial-gradient(ellipse at 16% 0%, #312245, transparent 48%),
+                  radial-gradient(ellipse at 96% 94%, #252e20, transparent 37%);
+  --factory-mark: '⟐';
+}

@@ -29,7 +29,7 @@ class Route:
 ROUTES: tuple[Route, ...] = (
     # public: the login page and what it needs
     Route('GET', r'/login', 'public', 'login page'),
-    Route('GET', r'/static/(?:login\.(?:js|css)|favicon\.svg)', 'public', 'login page script, style and icon'),
+    Route('GET', r'/static/(?:login\.(?:js|css)|css/factory-brand\.css|favicon\.svg)', 'public', 'login page script, style and icon'),
     Route('POST', r'/api/v2/session/login', 'public', 'owner login (rate limited)'),
     # owner pages
     Route('GET', r'/', 'page', 'dashboard'),

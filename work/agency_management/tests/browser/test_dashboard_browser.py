@@ -112,7 +112,7 @@ def test_theme_keyboard_and_small_screens(site, page):
     page.reload()
     page.get_by_role('heading', name='Overview').wait_for()
     assert page.evaluate("document.documentElement.dataset.theme") == 'dark'
-    assert page.evaluate("getComputedStyle(document.body).backgroundColor") == 'rgb(9, 9, 11)'
+    assert page.evaluate("getComputedStyle(document.body).backgroundColor") == 'rgb(17, 16, 21)'
     page.get_by_label('Theme').select_option('system')
     skip = page.get_by_role('link', name='Skip to content')
     skip.focus()

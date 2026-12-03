@@ -26,7 +26,11 @@ and each Short gets its own creative review.
 
 <p align="center"><img src="docs/images/pipeline.svg" alt="How one video is made: topic, research, script, opening screen, pictures and motion, voice, long render and review, Shorts and review, YouTube" width="100%"></p>
 
-## Factory Floor
+## Dashboard
+
+<p align="center"><img src="docs/images/dashboard-overview.png" alt="The dashboard overview in the Factory Floor visual style" width="100%"></p>
+
+### Factory Floor
 
 <p align="center"><img src="docs/images/factory-floor.png" alt="Factory Floor with saved artwork, a scene folder, and render progress reported by the worker" width="100%"></p>
 
