@@ -160,12 +160,14 @@ export function startPage(outlet) {
     } else if (n === 6) {
       if (!f.comic) {                            // the factory's own test video (unchanged)
         const t = s.test;
+        const making = ['making', 'fixing'].includes(t.state);
         mount(card, title('First video'),
           t.state === 'good' ? [row(true, 'Good to go', "This video passed all of the factory's checks. Nothing was posted."),
             h('video', {controls: true, preload: 'metadata', playsinline: true, src: t.video, class: 'preview'}),
             h('div', {class: 'actions'}, t.watched ? next() : button("I watched it, it's good →", () => api('/quick/watched', {id: t.id}), 'Saving…', true))]
-          : [h('p', null, 'The factory makes one test video and checks it. Nothing is posted.'),
-            h('div', {class: 'actions'}, button('Make my test video', () => api('/quick/test', {}), 'Starting…', true))], msg);
+          : [h('p', null, t.message || 'The factory makes one test video and checks it. Nothing is posted.'),
+            making ? null : h('div', {class: 'actions'}, button('Make my test video', () => api('/quick/test', {}), 'Starting…', true))], msg);
+        if (making) timer = setTimeout(refresh, 8000);
         return;
       }
       const fv = f.first;

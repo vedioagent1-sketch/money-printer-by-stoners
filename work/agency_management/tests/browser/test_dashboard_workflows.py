@@ -121,8 +121,8 @@ def test_assistant_answers_and_drafts_an_order(site, owner):
     owner.get_by_role('heading', level=1, name='Assistant').wait_for()
     question = owner.get_by_label('Your question')
     question.fill('help')
-    pending[0].continue_()
-    owner.get_by_role('log').get_by_text('Factory briefing').wait_for()
+    pending[0].fulfill(json={'engine': 'STOPPED'})
+    owner.get_by_role('log').get_by_text('Engine stopped. 0 running, 0 waiting, 0 failed.').wait_for()
     owner.unroute('**/api/state', hold_state)
     assert question.input_value() == 'help'
     owner.get_by_role('button', name='Ask', exact=True).click()

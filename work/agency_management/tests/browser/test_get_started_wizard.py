@@ -3,6 +3,7 @@ onboarding data root (FACTORY_DATA points at a fresh folder): Connect (a fake ch
 computer scan), Your channel (a fake AI plan), Voice & look (save), Test video (a fake builder), Go live (gated until
 the test video is watched). Nothing is posted and no real AI, model or network is used. Fixtures: conftest.py."""
 import json
+from threading import Event
 
 import pytest
 
@@ -13,8 +14,19 @@ CHANNEL_ID = 'UC' + 'W' * 22
 
 
 @pytest.mark.parametrize('dashboard_live', [False])
-def test_new_owner_walks_through_all_seven_steps(site, page, fresh, dashboard_live):
+def test_new_owner_walks_through_all_seven_steps(site, page, fresh, dashboard_live, monkeypatch):
+    from onboarding import service
     from tests.browser.conftest import login
+
+    release_build = Event()
+    build = service.build_pilot
+
+    def delayed_build(*args, **kwargs):
+        if not release_build.wait(timeout=30):
+            raise TimeoutError('browser did not see the test video in progress')
+        return build(*args, **kwargs)
+
+    monkeypatch.setattr(service, 'build_pilot', delayed_build)
     login(site, page, '/#/start', 'My channel')
 
     # 1 Scan; no real hardware/model/AI checks are run.
@@ -65,8 +77,12 @@ def test_new_owner_walks_through_all_seven_steps(site, page, fresh, dashboard_li
     assert cur['voice'] == 'chatterbox_paragraph' and cur['styles'] == {'cinematic': .5, 'investigative': .5}
     assert cur['version'] == 1
     assert steps.get_by_role('button', name='Go live', exact=False).count() == 0, 'Go live is locked before the test video'
-    page.get_by_role('button', name='Make my test video').click()
-    page.get_by_text('Good to go').wait_for(timeout=30000)          # the page re-checks every 20 s
+    try:
+        page.get_by_role('button', name='Make my test video').click()
+        page.get_by_text('The factory is writing a script and making your test video.', exact=False).wait_for()
+    finally:
+        release_build.set()
+    page.get_by_text('Good to go').wait_for()
     assert fresh.built and page.locator('video.preview').get_attribute('src').startswith('/pilot-video/')
     page.get_by_role('button', name="I watched it, it's good →").click()       # moves on to Go live by itself
 
