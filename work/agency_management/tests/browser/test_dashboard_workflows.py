@@ -111,19 +111,20 @@ def test_analytics_planner_live_and_logs(site, owner):
 
 
 def test_assistant_answers_and_drafts_an_order(site, owner):
+    # Stop the previous dashboard document's polling before delaying the assistant's first state.
+    owner.goto('about:blank')
     pending = []
     def hold_state(route):
         pending.append(route)
 
-    owner.route('**/api/state', hold_state)
+    owner.route('**/api/state', hold_state, times=1)
     with owner.expect_request('**/api/state'):
-        owner.goto(f'{site.url}/?assistant_test=1#/assistant')
+        owner.goto(f'{site.url}/#/assistant')
     owner.get_by_role('heading', level=1, name='Assistant').wait_for()
     question = owner.get_by_label('Your question')
     question.fill('help')
     pending[0].fulfill(json={'engine': 'STOPPED'})
     owner.get_by_role('log').get_by_text('Engine stopped. 0 running, 0 waiting, 0 failed.').wait_for()
-    owner.unroute('**/api/state', hold_state)
     assert question.input_value() == 'help'
     owner.get_by_role('button', name='Ask', exact=True).click()
     owner.get_by_text('give a factory briefing').wait_for()
