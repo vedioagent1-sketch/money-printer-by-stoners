@@ -9,6 +9,7 @@ import re
 import shutil
 import sys
 import tempfile
+from threading import Lock
 import time
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -16,6 +17,8 @@ from urllib.parse import urlsplit
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'agency_management'))
 from neo_transport import Neo  # noqa: E402
 import gate  # noqa: E402
+
+_BROWSER_INTERACTION = Lock()
 
 REF = re.compile(r'\[ref=(e\d+)\]')
 SIMILARITY_REFUSAL = re.compile(r'guardrails concerning similarity|similarity to third[- ]party content',
@@ -43,6 +46,20 @@ def ref(text, pattern):
 
 def click(n, page, r):
     n.run(f"const p=browser.page({page});await p.snapshot({{mode:'interactive'}});await p.click('{r}');return 1;")
+
+
+def _composer(n, page, pattern, action, value=None):
+    """Resolve the control and act on the same BrowserOS snapshot."""
+    argument = '' if value is None else ', ' + json.dumps(value)
+    return n.run(
+        f"const p=browser.page({page});"
+        "const {text}=await p.snapshot({mode:'interactive'});"
+        f"const line=text.split('\\n').find(x=>x.includes({json.dumps(pattern)})"
+        " && !x.includes('[disabled]'));"
+        "const match=line?.match(/\\[ref=(e[0-9]+)\\]/);"
+        "if(!match)return false;"
+        f"await p.{action}(match[1]{argument});return true;"
+    )
 
 
 def fetch(n, page, dst, tries=3):
@@ -349,28 +366,41 @@ def draw(ep, key, text, refs, ledger=None, progress=None, *, keep_chat=False):
     prompt_hash = hashlib.sha256(text.encode()).hexdigest()
     (ep / 'art/raw' / f'{stem}.prompt.txt').write_text(text)
     t0, saved, err, chat, sent, refused, limit = time.time(), [], '', '', False, False, False
-    n = Neo()
-    page = n.run("const p=await browser.open('https://chatgpt.com/');await p.waitForTime(3000);return p.id;")
+    page = None
     try:
-        if refs:
-            click(n, page, ref(snap(n, page), r'button "Add files and more"'))
-            time.sleep(1)
-            n.call('upload', {'page': page, 'ref': ref(snap(n, page), r'button "Add photos & files'),
-                              'files': [str(r) for r in refs]})
-            for _ in range(30):
-                if snap(n, page).count('button "Remove ') >= len(refs):
-                    break
+        # BrowserOS uses foreground controls for attachments and clicks.
+        # Release the lock as soon as the prompt is submitted so images draw in parallel.
+        with _BROWSER_INTERACTION:
+            n = Neo()
+            page = n.run("const p=await browser.open('https://chatgpt.com/');await p.waitForTime(3000);return p.id;")
+            if refs:
+                if not _composer(n, page, 'button "Add files and more"', 'click'):
+                    raise RuntimeError('ChatGPT attachment menu is unavailable; no picture request was sent')
                 time.sleep(1)
-        n.run(f"const p=browser.page({page});await p.press('Escape');await p.waitForTime(500);"
-              "await p.snapshot({mode:'interactive'});"
-              f"await p.fill('{ref(snap(n, page), r'textbox \"Ask ChatGPT\"')}',{json.dumps(text)});return 1;")
-        time.sleep(1)
-        send_ref = ref(snap(n, page), r'button "Send"')
-        intent = {'stem': stem, 'key': key, 'sent': True, 'images': [], 'chat': '',
-                  'prompt_sha256': prompt_hash, 'error': 'Sent or awaiting send confirmation'}
-        _receipt(raw_path, intent)
-        sent = True
-        click(n, page, send_ref)
+                n.call('upload', {'page': page, 'ref': ref(snap(n, page), r'button "Add photos & files'),
+                                  'files': [str(r) for r in refs]})
+                for _ in range(30):
+                    if snap(n, page).count('button "Remove ') >= len(refs):
+                        break
+                    time.sleep(1)
+                else:
+                    raise RuntimeError('ChatGPT did not attach all reference files; no picture request was sent')
+            n.run(f"const p=browser.page({page});await p.press('Escape');return true;")
+            if not _composer(n, page, 'textbox "Ask ChatGPT"', 'fill', text):
+                raise RuntimeError('ChatGPT picture composer is unavailable')
+            intent = {'stem': stem, 'key': key, 'sent': True, 'images': [], 'chat': '',
+                      'prompt_sha256': prompt_hash, 'error': 'Sent or awaiting send confirmation'}
+            for _ in range(30):
+                # An ambiguous transport error must leave a send receipt: never resend it.
+                _receipt(raw_path, intent)
+                sent = True
+                if _composer(n, page, 'button "Send"', 'click'):
+                    break
+                sent = False
+                _receipt(raw_path, {**intent, 'sent': False, 'error': 'Waiting for the Send button'})
+                time.sleep(1)
+            else:
+                raise RuntimeError('ChatGPT Send stayed disabled after attaching references; no picture request was sent')
         for _ in range(15):                     # the address becomes /c/<id> once the chat exists
             time.sleep(1)
             chat = _tab_chat(n, page)
@@ -408,22 +438,25 @@ def draw(ep, key, text, refs, ledger=None, progress=None, *, keep_chat=False):
             raise RuntimeError('ChatGPT did not return an image before the ten-minute deadline')
         chat = _tab_chat(n, page) or chat
         dst = ep / 'art/inbox' / f'{key}.png'
-        _save_image(n, page, dst)
+        with _BROWSER_INTERACTION:
+            _save_image(n, page, dst)
         saved.append({'file': f'inbox/{key}.png', 'sha256': hashlib.sha256(dst.read_bytes()).hexdigest()})
     except Exception as exc:                    # noqa: BLE001 - recorded; the request still counts
         err = str(exc)[:800]
     finally:
         deleted = ''
-        if not keep_chat and '/c/' in chat and (saved or refused or limit):   # picture saved, or none coming: chat not needed
-            try:
-                delete_chat(n, page)
-                deleted = time.strftime('%Y-%m-%dT%H:%M:%S')
-            except Exception:                   # noqa: BLE001 - left for tidy() before rendering
-                pass
-        try:
-            n.call('tabs', {'action': 'close', 'page': page})
-        except Exception:                       # noqa: BLE001
-            pass
+        if page is not None and 'took over this page' not in err.lower():
+            with _BROWSER_INTERACTION:
+                if not keep_chat and '/c/' in chat and (saved or refused or limit):   # picture saved, or none coming: chat not needed
+                    try:
+                        delete_chat(n, page)
+                        deleted = time.strftime('%Y-%m-%dT%H:%M:%S')
+                    except Exception:                   # noqa: BLE001 - left for tidy() before rendering
+                        pass
+                try:
+                    n.call('tabs', {'action': 'close', 'page': page})
+                except Exception:                       # noqa: BLE001
+                    pass
     rec = {'stem': stem, 'host': 'chatgpt-web-chat', 'purpose': f'{ep.name} illustration {key}', 'key': key,
            'seconds': round(time.time() - t0, 1), 'returncode': 0 if saved else 1, 'images': saved,
            'prompt_sha256': prompt_hash, 'error': err, 'sent': sent,

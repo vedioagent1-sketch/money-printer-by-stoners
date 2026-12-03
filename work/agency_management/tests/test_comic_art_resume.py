@@ -223,3 +223,51 @@ def test_bulk_pictures_use_four_tabs_without_exceeding_budget_or_starting_a_seco
     assert set(calls[:4]) == set(keys[:4])
     assert len(calls) == (4 if rate_limited else 5)
     assert len(list(raw.glob('*.json'))) == len(calls) + 1
+
+
+def test_four_images_serialize_browser_setup_but_wait_in_parallel(tmp_path, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    waiting = Barrier(4)
+    preparing = set()
+    next_page = iter(range(1, 5))
+
+    class Browser:
+        def run(self, code):
+            if 'browser.open' in code:
+                assert not preparing
+                self.page = next(next_page)
+                preparing.add(self.page)
+                return self.page
+            return True
+
+        def call(self, name, _args):
+            if name == 'upload':
+                assert preparing == {self.page}
+
+    def composer(_browser, page, label, _action, _value=None):
+        assert preparing == {page}
+        if label == 'button "Send"':
+            preparing.remove(page)
+        return True
+
+    def snapshot(_browser, page):
+        if page in preparing:
+            return 'button "Add photos & files" [ref=e7]\nbutton "Remove reference"'
+        waiting.wait(timeout=5)
+        return 'region "Conversation"\nheading "ChatGPT said:"\nbutton "Generated image 1"'
+
+    monkeypatch.setattr(image, 'Neo', Browser)
+    monkeypatch.setattr(image, '_composer', composer)
+    monkeypatch.setattr(image, 'snap', snapshot)
+    monkeypatch.setattr(image, '_tab_chat', lambda *_: URL)
+    monkeypatch.setattr(image, '_save_image', lambda _browser, _page, dest: picture(dest))
+    monkeypatch.setattr(image, 'time', SimpleNamespace(
+        time=image.time.time, strftime=image.time.strftime, monotonic=image.time.monotonic, sleep=lambda _: None))
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        receipts = list(pool.map(
+            lambda i: image.draw(tmp_path, f'A{i}', PROMPT, [tmp_path/'ref.png'], keep_chat=True),
+            range(1, 5),
+        ))
+    assert all(rec['sent'] and len(rec['images']) == 1 for rec in receipts)
