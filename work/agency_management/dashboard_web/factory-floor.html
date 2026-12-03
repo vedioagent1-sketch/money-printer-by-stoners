@@ -17,6 +17,10 @@
 <section class="board" aria-label="Animated production floor">
 <div class="boardbar"><div class="job"><span class="kicker" id="job">Finding production…</span><a id="report" hidden>Open job report ↗</a></div>
 <div class="switch" aria-label="Focus a work area"><button type="button" id="goArt" aria-pressed="false">Pictures</button><button type="button" id="goRender" aria-pressed="false">Rendering</button></div></div>
+<section class="current-step" id="currentStep" aria-labelledby="currentStepName" hidden>
+  <div><h2 id="currentStepName"></h2><p id="currentStepNote" class="sub"></p></div>
+  <span id="currentStepState" class="chip" role="status"></span>
+</section>
 <div class="nodes">
 <section class="node" id="nodeArt" tabindex="-1" aria-labelledby="artTitle"><div class="nodebar"><span class="index">01 / Input</span><span class="chip" id="genstate">Waiting</span></div>
 <h2 class="name" id="artTitle">Picture generator</h2><div class="stage"><div class="inputframe"><div class="picture-pane" id="picture">No saved picture yet</div><i class="scan" aria-hidden="true"></i></div></div><p class="sub" id="gentext">Newly saved pictures appear here.</p></section>

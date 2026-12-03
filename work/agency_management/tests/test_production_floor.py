@@ -59,3 +59,24 @@ def test_render_events_advance_only_after_shot_worker_returns(tmp_path, monkeypa
                     progress=lambda e:seq.append((e['phase'],e['done'])))
     assert seq==[('shots',0),('encode',0),('shots',1),('shots',1),('encode',1),('shots',2),
                 ('joining',2),('soundtrack',2),('muxing',2),('complete',2)]
+
+
+def test_floor_reports_current_script_and_hides_previous_remake_art(tmp_path, monkeypatch):
+    ws = context.Workspace(tmp_path/'config', 'test', tmp_path, tmp_path/'TikTok', True)
+    monkeypatch.setattr(context, 'current', lambda: ws)
+    folder = ws.daily/'2026-12-02'/'L20261202_1'
+    inbox = folder/'art/inbox'
+    inbox.mkdir(parents=True)
+    Image.new('RGB', (64, 40), 'purple').save(inbox/'A1.png')
+    write_json(folder/'state.json', {'title':'Doom', 'status':'running', 'owner_remake': True,
+                                     'pipeline':[{'id':'script'}, {'id':'review'}],
+                                     'stages':{'script': {'status':'running', 'started':'2026-12-04T01:00:00'},
+                                               'review': {'status':'pending'}}})
+    write_json(folder/'creative_qc.json', {'score': {'decision':'HOLD', 'total':71}})
+    report = folder/'reports/progress.json'
+    write_json(report, {'stage':'script','note':'Old note','at':'2026-12-03T01:00:00'})
+    job = pf.snapshot('L20261202_1')['job']
+    assert job['stage'] == 'script' and job['stage_note'] == ''
+    assert job['artwork'] == [] and job['review']['message'] == ''
+    write_json(report, {'stage':'script','note':'Writing the new script','at':'2026-12-04T01:00:01'})
+    assert pf.snapshot('L20261202_1')['job']['stage_note'] == 'Writing the new script'

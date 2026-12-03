@@ -132,7 +132,15 @@ def snapshot(job: str | None = None) -> dict[str, Any]:
     stages = _dict(state.get('stages'))
     stage, current = reports.studio_current(state)
     cur = _dict(current)
-    files = _files(folder)
+    replanning = state.get('owner_remake') is True and stage == 'script'
+    files = [] if replanning else _files(folder)
+    progress = _dict(jload(folder / 'reports' / 'progress.json'))
+    started, reported = cur.get('started'), progress.get('at')
+    stage_note = ''
+    if (stage in ('research', 'script') and cur.get('status') == 'running' and progress.get('stage') == stage
+            and isinstance(started, str) and isinstance(reported, str) and reported >= started
+            and isinstance(progress.get('note'), str)):
+        stage_note = progress['note'][:300]
     ref = releases.ref_of(folder)
     artwork = [{'key': k, 'rev': rev,
                 'url': '/api/v2/production-floor/image?' + urlencode({'job': ref, 'key': k, 'rev': rev})}
@@ -141,10 +149,11 @@ def snapshot(job: str | None = None) -> dict[str, Any]:
     score = _dict(_dict(jload(folder / 'creative_qc.json')).get('score'))
     decision = score.get('decision')
     message = (f'{decision}: {score.get("total")}/100' if decision in ('PASS', 'HOLD', 'REVISE')
+               and rv.get('status') in ('done', 'failed')
                and isinstance(score.get('total'), (int, float)) else '')
     return {'job': {'id': folder.name, 'title': str(state.get('title') or folder.name)[:160],
                     'status': state.get('status') or 'pending', 'stage': stage,
-                    'stage_status': cur.get('status') or 'pending', 'artwork': artwork,
+                    'stage_status': cur.get('status') or 'pending', 'stage_note': stage_note, 'artwork': artwork,
                     'artwork_total': len(files), 'render': _progress(folder, stages),
                     'review': {'status': rv.get('status') or 'pending', 'message': message}}}
 

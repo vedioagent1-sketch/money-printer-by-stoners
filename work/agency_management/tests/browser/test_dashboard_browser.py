@@ -223,3 +223,19 @@ def test_factory_floor_displays_only_reported_progress(site, page):
     motion.click()
     assert page.get_by_role('button', name='Resume motion').get_attribute('aria-pressed') == 'true'
     assert page.errors == []
+
+
+def test_factory_floor_shows_script_activity(site, owner):
+    from studio.state import write_json
+
+    folder = site.root / 'Daily' / DAY / 'L20991231_8'
+    write_json(folder / 'state.json', {'title': 'Example opening', 'status': 'running',
+                                       'pipeline': [{'id': 'script'}],
+                                       'stages': {'script': {'status': 'running', 'started': '2099-12-31T10:00:00'}}})
+    write_json(folder / 'reports' / 'progress.json', {'stage': 'script', 'note': 'Writing the script and planning shots',
+                                                     'at': '2099-12-31T10:00:01'})
+    owner.goto(site.url + '/static/factory-floor.html?job=L20991231_8')
+    owner.get_by_role('heading', name='Script and shot plan').wait_for()
+    assert owner.locator('#currentStepNote').inner_text() == 'Writing the script and planning shots'
+    assert owner.locator('#currentStepState').inner_text() == 'In progress'
+    assert owner.errors == []

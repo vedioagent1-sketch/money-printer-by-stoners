@@ -175,6 +175,14 @@ function process(job) {
   const delta = sameJob && id ? snapshot.filter(a => before.get(a.key) !== a.rev + '\u001f' + a.url) : [];
   const stage = readable(job?.stage), state = readable(job?.stage_status || job?.status);
   const stageActive = activeStates.test(state);
+  const name = {research: 'Research', script: 'Script and shot plan', art: 'Artwork', animate: 'Animation',
+    voice: 'Narration', render: 'Render', review: 'Quality review', shorts: 'Shorts', package: 'Package',
+    upload: 'Publishing'}[stage] || human(stage);
+  el('currentStep').hidden = !stage;
+  el('currentStep').classList.toggle('active', stageActive);
+  put('currentStepName', name);
+  put('currentStepState', shortStatus(state));
+  put('currentStepNote', readable(job?.stage_note));
   const artActive = artStages.test(stage) && stageActive;
   const isRenderStage = renderStages.test(stage);
   const rStage = isRenderStage ? state : '';
@@ -199,7 +207,7 @@ function process(job) {
   refreshThumbs(snapshot);
   renderDesk(render, rStage, review);
   const summary = !job ? 'No production is currently available.' :
-    (readable(review.message) || (render.active === true ? 'Render desk: ' + (human(render.phase) || 'processing') + '.' :
+    (readable(job.stage_note) || readable(review.message) || (render.active === true ? 'Render desk: ' + (human(render.phase) || 'processing') + '.' :
       stage ? human(stage) + ' · ' + shortStatus(state) : shortStatus(job.status)));
   if (summary !== savedState) { savedState = summary; savedNote = summary; setEvent(summary); }
   if (delta.length) {

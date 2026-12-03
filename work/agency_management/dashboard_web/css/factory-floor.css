@@ -64,3 +64,11 @@ a:focus-visible,.node:focus-visible{outline:2px solid var(--acid);outline-offset
 @media(max-width:750px){.inbox{height:112px;min-height:112px}.folder-tray{gap:4px}.job a{white-space:normal}.chip{white-space:normal;text-align:center}.switch{flex-shrink:0}}
 @media(max-width:375px){.head h1{font-size:46px}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
+
+.current-step { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:14px;
+  padding:12px 15px; border:1px solid var(--hair); border-radius:13px; background:var(--panel); }
+.current-step[hidden] { display:none; }
+.current-step h2 { margin:0; font-size:15px; }
+.current-step .sub:empty { display:none; }
+.current-step .chip { flex:none; }
+.current-step.active .chip { color:var(--acid); }
