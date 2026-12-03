@@ -147,7 +147,7 @@ needs_cgroup = pytest.mark.skipif(bool(containment.available()), reason='no dele
 
 
 @pytest.fixture
-def ws(tmp_path, monkeypatch):
+def ws(tmp_path, monkeypatch, render_host):
     w = tmp_path / 'ws'
     w.mkdir()
     (w / '.scene91-isolated').touch()
@@ -201,7 +201,9 @@ def test_parallel_output_is_pixel_identical_to_serial_in_plan_order_and_reuses_t
     assert again['complete'] and [w['cache_hit'] for w in again['windows']] == [True] * 3
 
 
-def test_a_cpu_set_outside_this_process_is_refused(tmp_path):
+def test_a_cpu_set_outside_this_process_is_refused(tmp_path, monkeypatch):
+    import os
+    monkeypatch.setattr(os, 'sched_getaffinity', lambda pid: {0}, raising=False)
     ws = tmp_path / 'ws'
     ws.mkdir()
     (ws / '.scene91-isolated').touch()

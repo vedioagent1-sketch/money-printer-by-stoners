@@ -318,7 +318,7 @@ def _scope_reading(scope, staging, scratch):
     return reading,stats
 
 
-def supervise(command, staging, measure=snapshot, temperature=package_temp, interval=1, timeout=90, limits=Limits(),
+def supervise(command, staging, measure=snapshot, temperature=None, interval=1, timeout=90, limits=Limits(),
               on_start=None, members=group_members, budget=containment.Budget(), policy=None, extra=None, scratch=None,
               on_scope=None, available=containment.available, emergency=None):
     """Return telemetry. Admission, missing containment and any fault fail closed; caller owns unpublished staging."""
@@ -328,6 +328,7 @@ def supervise(command, staging, measure=snapshot, temperature=package_temp, inte
     if why:
         raise containment.ContainmentUnavailable(f'kernel containment unavailable: {why}')
     policy=policy or Policy()
+    temperature = temperature or package_temp
     start_temp=temperature()
     if start_temp is None or start_temp>=policy.admission:
         raise RuntimeError(f'thermal admission refused: {start_temp}')

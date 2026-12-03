@@ -150,7 +150,7 @@ def test_session_end_returns_to_login(site, page):
 
 def test_old_anchors_open_the_native_screens(site, page):
     login(site, page)
-    for anchor, heading in (('start', 'Get started'), ('special', 'Special orders'), ('fixes', 'Repair center'), ('coming', 'Content planner')):
+    for anchor, heading in (('start', 'My channel'), ('special', 'Special orders'), ('fixes', 'Repair center'), ('coming', 'Content planner')):
         page.goto(site.url + '/#' + anchor)
         page.get_by_role('heading', level=1, name=heading).wait_for()
 
@@ -174,3 +174,16 @@ def test_unverified_editorial_hold_displays_findings_without_authorize(site, pag
     assert page.get_by_text(ed.script_digest(script)).is_visible()
     assert page.get_by_text('Credit is unsupported.', exact=False).is_visible()
     assert page.get_by_role('button', name='Authorize exception').count() == 0
+
+
+@pytest.mark.parametrize('dashboard_live', [False])
+def test_setup_mode_shows_my_channel_and_blocks_full_dashboard_links(site, page, dashboard_live):
+    login(site, page, '/#/overview', 'My channel')
+    assert page.url.endswith('#/start')
+    assert page.locator('body.setup-mode').count() == 1
+    assert page.locator('nav a').count() == 0
+    page.goto(site.url + '/#/pipeline')
+    page.get_by_role('heading', level=1, name='My channel').wait_for()
+    assert page.url.endswith('#/start')
+    assert page.get_by_role('heading', name='Production pipeline').count() == 0
+    assert page.errors == []

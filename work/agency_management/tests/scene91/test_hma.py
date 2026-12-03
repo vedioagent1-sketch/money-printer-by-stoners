@@ -172,12 +172,14 @@ def test_quotas_are_whole_cores():
         hma.HardwareManagedPolicy(400, 250, start_sampler=False)
 
 
+@pytest.mark.skipif(not hasattr(os, 'sched_getaffinity'), reason='requires Linux CPU affinity')
 def test_cores_follow_the_quota_distinct_physical_cores_first():
     if os.sched_getaffinity(0) != set(range(8)):
         pytest.skip('needs the 8-CPU development machine')
     assert hma.cpus_for(100) == {0} and hma.cpus_for(201) == {0, 1, 2} and hma.cpus_for(400) == {0, 1, 2, 3}
 
 
+@pytest.mark.skipif(not hasattr(os, 'sched_getaffinity'), reason='requires Linux CPU affinity')
 def test_pinning_applies_to_every_thread_listed_by_the_scope(tmp_path):
     (tmp_path / 'sub').mkdir()
     (tmp_path / 'sub' / 'cgroup.threads').write_text(f'{os.getpid()}\n')
@@ -277,7 +279,7 @@ needs_cgroup = pytest.mark.skipif(bool(containment.available()), reason='no dele
 
 
 @pytest.fixture
-def ws(tmp_path, monkeypatch):
+def ws(tmp_path, monkeypatch, render_host):
     w = tmp_path / 'ws'
     w.mkdir()
     (w / '.scene91-isolated').touch()
@@ -390,7 +392,7 @@ def test_a_single_reading_at_100_c_stops_the_hma_batch(ws, tmp_path, monkeypatch
 
 
 @needs_cgroup
-def test_a_contained_stage_runs_under_the_hma_controller_and_stops_on_an_emergency(tmp_path, monkeypatch):
+def test_a_contained_stage_runs_under_the_hma_controller_and_stops_on_an_emergency(tmp_path, monkeypatch, render_host):
     _cool(monkeypatch)
     telemetry, _ = hma.run_stage([sys.executable, '-c', 'import time; time.sleep(1.5)'], tmp_path, SMALL, timeout=30)
     assert telemetry['admission']['initial_quota'] == 200 and telemetry['samples']

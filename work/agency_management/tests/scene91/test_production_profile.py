@@ -120,7 +120,7 @@ needs_cgroup = pytest.mark.skipif(bool(containment.available()), reason='no dele
 
 
 @pytest.fixture
-def ws(tmp_path, monkeypatch):
+def ws(tmp_path, monkeypatch, render_host):
     w = tmp_path / 'ws'
     w.mkdir()
     (w / '.scene91-isolated').touch()

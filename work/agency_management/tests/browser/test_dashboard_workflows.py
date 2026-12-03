@@ -14,20 +14,20 @@ def go(site, page, route, heading):
     page.get_by_role('heading', level=1, name=heading).wait_for()
 
 
-def test_get_started_connects_a_channel(site, owner):
-    go(site, owner, 'start', 'Get started')
-    owner.get_by_role('heading', name='Step 1 · Connect').wait_for()
-    owner.get_by_label('YouTube Channel ID').fill('not a channel')
-    owner.get_by_role('button', name='Connect channel').click()
-    owner.locator('main').get_by_text('That is not a channel ID').wait_for()
-    owner.get_by_role('button', name="I don't have a YouTube channel yet").click()
-    owner.get_by_text('Make your YouTube channel (free, about 5 minutes)').wait_for()
-    owner.get_by_label('YouTube Channel ID').fill('UC' + 'A' * 22)
-    owner.get_by_label('Channel name').fill('Fixture channel')
-    owner.get_by_role('button', name='Connect channel').click()
-    owner.get_by_text('YouTube channel: Fixture channel').wait_for()
-    saved = json.loads((site.tmp / 'config.local.json').read_text())
-    assert saved['youtube_channel_id'] == 'UC' + 'A' * 22 and owner.errors == []
+@pytest.mark.parametrize('dashboard_live', [False])
+def test_get_started_connects_a_channel(site, page, fresh, dashboard_live):
+    from tests.browser.conftest import login
+    login(site, page, '/#/start', 'My channel')
+    page.get_by_role('button', name='Start the scan').click()
+    page.get_by_role('heading', name='Step 2 · Connect your tools').wait_for()
+    page.get_by_label('YouTube channel ID').fill('not a channel')
+    page.get_by_role('button', name='Connect channel').click()
+    page.locator('main').get_by_text('That is not a channel ID', exact=False).wait_for()
+    page.get_by_label('YouTube channel ID').fill('UC' + 'A' * 22)
+    page.get_by_role('button', name='Connect channel').click()
+    page.get_by_text('YouTube channel:').wait_for()
+    saved = json.loads(fresh.local.read_text())
+    assert saved['youtube_channel_id'] == 'UC' + 'A' * 22 and page.errors == []
 
 
 def test_setup_sections_and_validation(site, owner):

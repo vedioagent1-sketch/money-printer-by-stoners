@@ -1,7 +1,6 @@
 """Supervised, isolated, opt-in CLI for synthetic conformance scenes."""
 import argparse
-from contextlib import contextmanager
-import fcntl
+from contextlib import ExitStack, contextmanager
 import functools
 import hashlib
 import json
@@ -14,7 +13,7 @@ import tempfile
 
 from . import containment
 from .assets import verify as verify_assets
-from .cache import Cache, key_for
+from .cache import Cache, file_lock, key_for
 from .cinematic import PROFILE as CINEMATIC, validate as validate_cinematic
 from .schema import validate
 from .supervisor import Policy, cooldown, group_members, supervise
@@ -38,9 +37,9 @@ def free_space_problem(cache_root, scratch_root, scratch_need):
 def exclusive(lock_dir=None):
     """One restricted render at a time for this user, across workspaces; a second one is refused, not queued."""
     path=Path(lock_dir or LOCK_DIR)/'scene91-restricted.lock'
-    with path.open('a') as handle:
+    with path.open('a+b') as handle, ExitStack() as stack:
         try:
-            fcntl.flock(handle,fcntl.LOCK_EX|fcntl.LOCK_NB)
+            stack.enter_context(file_lock(handle, blocking=False))
         except BlockingIOError:
             raise RuntimeError('another restricted scene render is running') from None
         yield

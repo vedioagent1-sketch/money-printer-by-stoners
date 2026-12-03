@@ -85,10 +85,24 @@ def site(tmp_path_factory):
 
 
 @pytest.fixture
-def page(site):
+def dashboard_live():
+    return True
+
+
+@pytest.fixture
+def page(site, dashboard_live):
     security.LIMITER.reset()
     ctx = site.browser.new_context(viewport={'width': 1280, 'height': 900})
     pg = ctx.new_page()
+    if dashboard_live:
+        # Full-dashboard tests model an owner who has completed onboarding. This only changes
+        # the browser's quick.live.on view; it never approves posting or starts a real engine.
+        def live_channel(route):
+            response = route.fetch()
+            quick = response.json()
+            quick['live'] = {**quick['live'], 'on': True}
+            route.fulfill(response=response, json=quick)
+        pg.route('**/api/onboarding/quick', live_channel)
     pg.errors = []
     pg.on('pageerror', lambda e: pg.errors.append(str(e)))
     pg.on('console', lambda m: pg.errors.append(m.text) if m.type == 'error' and 'Failed to load resource' not in m.text else None)
@@ -113,12 +127,13 @@ def extra_fixture(root):
     (tt / 'video.mp4').write_bytes(b'copy')
 
 
-def login(site, page, path='/'):
+def login(site, page, path='/#/overview', heading='Overview'):
     page.goto(site.url + '/login')                       # (redirects to /login are tested in the security tests)
     page.get_by_label('Owner key').fill(site.key)
     page.get_by_role('button', name='Log in').click()
-    page.wait_for_url(site.url + '/')
-    page.get_by_role('heading', name='Overview').wait_for()
+    page.wait_for_url(lambda url: url.split('#')[0] == site.url + '/')
+    page.goto(site.url + path)
+    page.get_by_role('heading', name=heading, exact=True).wait_for()
 
 
 @pytest.fixture
@@ -161,3 +176,46 @@ def v2_fixture(root):
                                                                'severity': 'high', 'root_cause': 'crop',
                                                                'what': '<img src=x onerror="window.__xss=2"> small opening',
                                                                'fix_hint': 'open on a detail'}]}})
+
+
+@pytest.fixture
+def fresh(site, monkeypatch, tmp_path):
+    """A new owner: empty onboarding store, nothing connected; fake AI, scan and test-video builder."""
+    import config as personal
+    from onboarding import channel as channel_mod, service, setup_flow, writers
+    from sections.setup import presets
+    from tests.test_onboarding import draft, laptop
+    data = tmp_path / 'fresh-data'
+    data.mkdir()
+    monkeypatch.setenv('FACTORY_DATA', str(data))
+    monkeypatch.setattr(personal, '_LOCAL', tmp_path / 'config.local.json')
+    for k, v in (('CONFIGURED', False), ('CHANNEL', ''), ('CFG', {}), ('CHANNEL_NAME', '')):
+        monkeypatch.setattr(personal, k, v)
+    monkeypatch.setattr(writers, 'status', lambda *a, **k: [
+        {'id': o.id, 'kind': o.kind, 'name': f'Fake {o.name}', 'ready': True, 'link': ''} for o in writers.OPTIONS])
+    monkeypatch.setattr(service, 'scan_device', lambda store, **kw: (store.save_device(laptop()), laptop())[1])
+    real_propose = channel_mod.propose
+    # the plan asks for English AND German videos: an English-only voice must be refused for this channel
+    monkeypatch.setattr(channel_mod, 'propose', lambda text, ask=None, languages=None:
+                        real_propose(text, lambda _: draft(name='Wizard Files'), ['en', 'de']))
+    monkeypatch.setattr(setup_flow, 'tools_status', lambda: {'done': True, 'both': True,
+        'claude': {'ok': True, 'why': 'test'}, 'codex': {'ok': True, 'why': 'test'}})
+    monkeypatch.setattr(setup_flow, 'browser_status', lambda: {'ok': True, 'why': 'test',
+        'browser': True, 'youtube': True, 'chatgpt': True})
+    from sections.ui import engine_center
+    monkeypatch.setattr(engine_center, 'status', lambda: {'state': 'running'})
+    monkeypatch.setattr(presets, 'models_dir', lambda: tmp_path / 'no-models')     # Kokoro/Piper "not installed"
+    built = []
+
+    def build(store, key, index=0, **kw):
+        pid = f'P2099123{len(built) + 1}_120000'
+        folder = store.channel_dir(key) / 'pilots' / pid
+        folder.mkdir(parents=True)
+        (folder / 'video.mp4').write_bytes(b'not really a video')
+        (folder / 'pilot.json').write_text(json.dumps({'id': pid, 'ok': True, 'video': str(folder / 'video.mp4'),
+                                                       'title': 'Fake test video'}))
+        built.append(pid)
+        return {'ok': True, 'id': pid}
+    monkeypatch.setattr(service, 'build_pilot', build)
+    monkeypatch.setattr(service, 'make_pitches', lambda store, key, **kw: [type('P', (), {'verdict': 'go'})()])
+    return type('Fresh', (), {'data': data, 'built': built, 'local': tmp_path / 'config.local.json'})

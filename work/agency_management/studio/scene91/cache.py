@@ -1,12 +1,13 @@
 """Immutable same-filesystem scene cache, with lease fencing and revalidation."""
 from contextlib import contextmanager
-import fcntl
+import errno
 import hashlib
 import json
 import os
 from pathlib import Path
 import re
 import shutil
+import sys
 import time
 import uuid
 
@@ -32,11 +33,48 @@ def key_for(scene, mode, engine, handles=()):
 
 
 def sync_dir(path):
+    if sys.platform == 'win32':
+        return                      # Windows cannot open/fsync a directory with os.O_DIRECTORY
     fd=os.open(path,os.O_DIRECTORY)
     try:
         os.fsync(fd)
     finally:
         os.close(fd)
+
+
+@contextmanager
+def file_lock(handle, *, blocking=True):
+    """Lock a stable file until scope exit, including when the protected operation raises."""
+    if sys.platform != 'win32':
+        import fcntl
+        fcntl.flock(handle, fcntl.LOCK_EX | (0 if blocking else fcntl.LOCK_NB))
+        try:
+            yield
+        finally:
+            fcntl.flock(handle, fcntl.LOCK_UN)
+    else:
+        import msvcrt
+        # Byte-range locks need a stable offset; append mode must not leave the cursor at EOF.
+        handle.seek(0, os.SEEK_END)
+        if handle.tell() == 0:
+            handle.write(b'\0')
+            handle.flush()
+        while True:
+            handle.seek(0)
+            try:
+                msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+                break
+            except OSError as exc:
+                if exc.errno not in (errno.EACCES, errno.EAGAIN, errno.EDEADLK):
+                    raise
+                if not blocking:
+                    raise BlockingIOError(exc.errno, 'file lock is held') from exc
+                time.sleep(.05)
+        try:
+            yield
+        finally:
+            handle.seek(0)
+            msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
 
 
 class Cache:
@@ -49,8 +87,7 @@ class Cache:
     def lock(self,key):
         if not re.fullmatch(r'(?:worker|[a-f0-9]{64})',key):
             raise ValueError('invalid lock key')
-        with (self.root/f'{key}.lock').open('a') as handle:
-            fcntl.flock(handle,fcntl.LOCK_EX)
+        with (self.root/f'{key}.lock').open('a+b') as handle, file_lock(handle):
             yield
 
     def _lease(self,key):
@@ -130,7 +167,7 @@ class Cache:
             stage=self.root/f'{key}.stage-{token}'
             clip=stage/'scene.mp4'
             verify(clip)
-            with clip.open('rb') as stream:
+            with clip.open('r+b') as stream:
                 os.fsync(stream.fileno())
             with (stage/'manifest.json').open('xb') as stream:
                 stream.write(canonical({'key':key,'sha256':digest(clip)}))

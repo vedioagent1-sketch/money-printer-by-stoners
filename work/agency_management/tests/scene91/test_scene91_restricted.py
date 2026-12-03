@@ -23,7 +23,7 @@ FIXTURE = Path(__file__).with_name('fixtures') / 'linear.json'
 
 
 @pytest.fixture
-def ws(tmp_path, monkeypatch):
+def ws(tmp_path, monkeypatch, render_host):
     w = tmp_path / 'ws'
     w.mkdir()
     (w / '.scene91-isolated').touch()
@@ -76,7 +76,7 @@ def test_a_restricted_render_cools_down_first_and_runs_at_one_core(ws):
     assert hit['cache_hit'] and len(cools) == 1                                     # a cached scene needs no encode
 
 
-def test_the_restricted_scope_gets_one_core_of_bandwidth(tmp_path):
+def test_the_restricted_scope_gets_one_core_of_bandwidth(tmp_path, render_host):
     out = tmp_path / 'cpu'
     supervise([sys.executable, '-c', textwrap.dedent(f'''
         rel = open('/proc/self/cgroup').read().strip().split('::')[1]
