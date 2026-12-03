@@ -39,6 +39,13 @@ STYLE = ("STYLE: cinematic comic illustration exactly like the attached STYLE im
          "designs only: no likeness of any existing comic, film or game character, no costumes or logos. No gore.")
 
 
+STYLE_FROM_TEXT = (
+    "STYLE: cinematic comic illustration with clean dark ink outlines, cel shading with soft painted texture, "
+    "a muted palette and one motivated key light. Create the visual style from this written description. "
+    + STYLE[STYLE.index('Landscape 3:2'):]
+)
+
+
 def _lib():
     from sections.platform.paths import add_comic_lib
     add_comic_lib()
@@ -287,7 +294,8 @@ def art(ctx: Ctx) -> str:
     inbox, refs_dir = ctx.dir / 'art' / 'inbox', ctx.dir / 'art' / 'refs'
     for d in (inbox, refs_dir, ctx.dir / 'art' / 'raw'):
         d.mkdir(parents=True, exist_ok=True)
-    styles = sorted(STYLE_REFS.glob('style-*.png'))
+    styles = sorted(p for p in STYLE_REFS.glob('style-*.png') if p.is_file())
+    style = STYLE if styles else STYLE_FROM_TEXT
     receipts = read_json(ctx.dir / 'art_receipts.json') or {'pictures': {}}
 
     def used():
@@ -315,7 +323,7 @@ def art(ctx: Ctx) -> str:
     cast = [c['name'] for c in plan['cast']]
     looks = '\n'.join(f"{c['name']}: {c['look']}" for c in plan['cast'])
     _status(ctx, 'drawing the character sheet')
-    sheet_text = (f'Create an image. Generate exactly ONE image, landscape 3:2 (1536x1024). Do not ask questions.\n\n{STYLE}\n\n'
+    sheet_text = (f'Create an image. Generate exactly ONE image, landscape 3:2 (1536x1024). Do not ask questions.\n\n{style}\n\n'
                   f'Create ONE character reference sheet on a plain light-grey background: the characters side by side, '
                   f'LEFT TO RIGHT in exactly this order, each in its own equal-width column, full body front view with a '
                   f'head close-up above: {", ".join(cast)}. No text, no labels.\n{looks}')
@@ -331,7 +339,7 @@ def art(ctx: Ctx) -> str:
         cast_line = ('CAST: match the attached CHARACTER REFERENCE exactly (faces, hair, build, clothes). Draw ONLY: '
                      + ', '.join(names) + '.' if names else 'No recurring characters in this picture.')
         text = (f'Create an image. Generate exactly ONE image, landscape 3:2 (1536x1024). Do not ask questions.\n\n'
-                f'{STYLE}\n\n{cast_line}\n\n{s["prompt"]}')
+                f'{style}\n\n{cast_line}\n\n{s["prompt"]}')
         one(key, text, styles + ([ref] if ref else []))
     missing = [k for k in keys if not (inbox / f'{k}.png').is_file()]
     for c in sc['chapters']:
