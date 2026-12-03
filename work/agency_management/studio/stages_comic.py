@@ -37,7 +37,8 @@ FORMAT_REVIEW_VERSION = 1
 OWN_WORK = ('Original artwork made for this channel: an AI-generated illustration (ChatGPT image generation) from the '
             "channel's own prompt and character sheet; own work, no third-party image used")
 STYLE_FROM_TEXT = ("STYLE: cinematic comic illustration with clean dark ink outlines, cel shading with soft "
-                   "painted texture, muted palette and a motivated single key light. Landscape 3:2 (1536x1024), "
+                   "painted texture, muted palette and a motivated single key light. "
+                   "Landscape 3:2 (1536x1024), "
                    "full frame, no borders, no panels, no text, no lettering, no logos. Keep the main characters "
                    "inside the middle 60 % of the width. Original character designs only: no likeness of any "
                    "existing comic, film or game character, no costumes or logos. No gore.")
@@ -357,7 +358,8 @@ def art(ctx: Ctx, *, opening_budget=None) -> str:
     for d in (inbox, refs_dir, ctx.dir / 'art' / 'raw'):
         d.mkdir(parents=True, exist_ok=True)
     styles = sorted(p for p in STYLE_REFS.glob('style-*.png') if p.is_file())
-    style_prompt = STYLE if styles else STYLE_FROM_TEXT
+    style_prompt = (STYLE if styles else
+                    STYLE_FROM_TEXT + ' Create the visual style from this written description.')
     receipts = read_json(ctx.dir / 'art_receipts.json') or {'pictures': {}}
 
     charged = sum(1 for f in (ctx.dir / 'art' / 'raw').glob('*.json')

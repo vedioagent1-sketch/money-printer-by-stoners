@@ -527,3 +527,49 @@ def test_owner_remake_starts_new_script_and_archives_previous_art_budget(tmp_pat
     assert script['chapters'][0]['max_shot_seconds'] == 3.7
     assert not (folder/'art/raw/old-picture.json').exists() and not (folder/C.comic_pilot.REPORT).exists()
     assert list((folder/'art').glob('old-*/art_raw/old-picture.json'))
+
+
+@pytest.mark.parametrize('has_styles', [False, True])
+def test_art_prompts_only_reference_style_images_when_attached(cfg, tmp_path, monkeypatch, has_styles):
+    from PIL import Image
+    from sections.platform.paths import add_comic_lib
+    add_comic_lib()
+    import chatgpt_image as cg
+    styles = tmp_path / 'channel-style'
+    styles.mkdir()
+    expected = []
+    if has_styles:
+        for name in ('style-closeup.png', 'style-street.png'):
+            path = styles / name
+            Image.new('RGB', (32, 24), 'grey').save(path)
+            expected.append(path)
+    monkeypatch.setattr(C, 'STYLE_REFS', styles)
+    monkeypatch.setattr(C, '_tidy_chats', lambda ctx: None)
+    folder = cfg.daily / '2099-12-31' / 'L20991231_1'
+    ctx = ctx_for(folder, {'id': folder.name, 'format': 'long', 'profile': 'comic_story_v1'}, 'art', cfg)
+    write_json(folder / 'script.json', {'chapters': [{'id': 'c1', 'art': ['A1', 'A2']}]})
+    write_json(folder / 'art_plan.json', {
+        'cast': [{'name': 'REED', 'look': 'curly hair and a raincoat'}],
+        'scenes': {'A1': {'prompt': 'Reed at a desk.', 'characters': ['REED']},
+                   'A2': {'prompt': 'An empty street.', 'characters': []}}})
+    calls = []
+
+    def draw(ep, key, text, refs, **kw):
+        calls.append((key, text, list(refs)))
+        assert all(p.is_file() for p in refs)
+        Image.new('RGB', (80, 60), 'grey').save(ep / 'art' / 'inbox' / f'{key}.png')
+        return {'images': [{'file': f'inbox/{key}.png'}], 'error': '', 'chat': '', 'refused': False, 'limit': False}
+    monkeypatch.setattr(cg, 'draw', draw)
+    assert C.art(ctx).startswith('2/2 pictures')
+    assert calls[0][0] == 'sheet'
+    by_key = {key: (text, refs) for key, text, refs in calls}
+    assert len(calls) == 3 and set(by_key) == {'sheet', 'A1', 'A2'}
+    assert by_key['sheet'][1] == expected
+    for _, text, refs in calls:
+        assert ('attached STYLE images' in text) is has_styles
+        assert 'clean dark ink outlines' in text and 'No gore' in text
+        assert refs[:len(expected)] == expected
+        if not has_styles:
+            assert 'written description' in text
+    assert 'attached CHARACTER REFERENCE' in by_key['A1'][0] and len(by_key['A1'][1]) == len(expected) + 1
+    assert 'No recurring characters' in by_key['A2'][0] and by_key['A2'][1] == expected
