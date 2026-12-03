@@ -54,11 +54,8 @@ def test_special_order_saves_a_custom_request_and_never_renders(site, owner):
     owner.get_by_role('heading', name='New order').wait_for()
     owner.get_by_role('button', name='Make and post').click()
     owner.locator('main').get_by_text('Write a topic first.').wait_for()
-    custom = owner.locator('main select').nth(0)               # (the header has the theme select)
-    values = custom.evaluate("s => [...s.options].map(o => o.value)")
-    other = next(v for v in values if v != 'source')
-    custom.select_option(other)
-    owner.get_by_role('textbox').first.fill('Fixture topic for a custom production')
+    owner.get_by_label('Narration language').select_option('de')
+    owner.get_by_label('Topic').fill('Fixture topic for a custom production')
     owner.get_by_role('button', name='Save custom request').click()
     owner.locator('main [role=status]').get_by_text('saved for manual production').wait_for()
     owner.get_by_text('Fixture topic for a custom production').last.wait_for()
@@ -97,9 +94,9 @@ def test_platform_settings_save_and_confirm_automatic(site, owner):
     owner.locator('main').get_by_text('Saved:').wait_for()
     cfg = type('C', (), {'root': site.root})
     assert platforms.load(cfg)['tiktok']['per_day'] == 2
-    owner.once('dialog', lambda d: d.dismiss())
-    owner.locator('input[name="approve-tiktok"][value="auto"]').click()      # cancelled: the screen resets the choice
-    owner.wait_for_timeout(600)
+    owner.locator('input[name="approve-tiktok"][value="auto"]').click()
+    owner.get_by_role('dialog').get_by_role('button', name='Cancel').click()
+    owner.locator('input[name="approve-tiktok"][value="each"]:checked').wait_for()
     assert platforms.load(cfg)['tiktok']['approve'] == 'each'
     assert owner.locator('input[name="approve-tiktok"][value="each"]').is_checked()
 

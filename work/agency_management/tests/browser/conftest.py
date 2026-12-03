@@ -90,19 +90,22 @@ def dashboard_live():
 
 
 @pytest.fixture
-def page(site, dashboard_live):
+def page(site, dashboard_live, monkeypatch):
     security.LIMITER.reset()
     ctx = site.browser.new_context(viewport={'width': 1280, 'height': 900})
     pg = ctx.new_page()
     if dashboard_live:
-        # Full-dashboard tests model an owner who has completed onboarding. This only changes
-        # the browser's quick.live.on view; it never approves posting or starts a real engine.
-        def live_channel(route):
-            response = route.fetch()
-            quick = response.json()
+        from onboarding import quickstart
+
+        # Report a completed setup to the browser without persisting launch approval.
+        real_status = quickstart.status
+
+        def live_status(store=None):
+            quick = real_status(store)
             quick['live'] = {**quick['live'], 'on': True}
-            route.fulfill(response=response, json=quick)
-        pg.route('**/api/onboarding/quick', live_channel)
+            return quick
+
+        monkeypatch.setattr(quickstart, 'status', live_status)
     pg.errors = []
     pg.on('pageerror', lambda e: pg.errors.append(str(e)))
     pg.on('console', lambda m: pg.errors.append(m.text) if m.type == 'error' and 'Failed to load resource' not in m.text else None)

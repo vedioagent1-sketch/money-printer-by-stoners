@@ -278,7 +278,7 @@ class Media:
         if self.proc is None or n != self.next:
             self.close()
             self.proc = subprocess.Popen(['ffmpeg', '-nostdin', '-v', 'error', '-threads', '1', '-i', str(self.path),
-                                          '-vf', f'select=gte(n\\,{n})', '-vsync', '0', '-f', 'rawvideo',
+                                          '-vf', f'select=gte(n\\,{n})', '-fps_mode', 'passthrough', '-f', 'rawvideo',
                                           '-pix_fmt', 'rgb24', 'pipe:1'], stdout=subprocess.PIPE,
                                          stderr=subprocess.DEVNULL)   # a short read is detected below
             self.next = n

@@ -97,7 +97,10 @@ def load(path=None, base=None):
 
 def _within(path, root):
     """True when `path` is `root` or inside it (component-wise: /data/auth-evil is not inside /data/auth)."""
-    return path == root or os.path.commonpath([path, root]) == root
+    try:
+        return path == root or os.path.commonpath([path, root]) == root
+    except ValueError:
+        return False  # Different Windows drives cannot contain one another.
 
 
 def _env_paths(name):

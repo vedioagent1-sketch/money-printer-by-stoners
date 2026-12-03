@@ -27,6 +27,7 @@ def test_new_owner_walks_through_all_seven_steps(site, page, fresh, dashboard_li
     # 2 Connect a test YouTube channel, and check a fake BrowserOS connection.
     page.get_by_label('YouTube channel ID').fill(CHANNEL_ID)
     page.get_by_role('button', name='Connect channel').click()
+    page.get_by_text('YouTube channel:').wait_for()
     assert json.loads(fresh.local.read_text())['youtube_channel_id'] == CHANNEL_ID
     page.get_by_role('button', name='Check BrowserOS', exact=True).click()
     page.get_by_role('heading', name='Step 3 · Your channel').wait_for()
@@ -72,7 +73,7 @@ def test_new_owner_walks_through_all_seven_steps(site, page, fresh, dashboard_li
     # 7 Go live: nothing was posted so far; the owner's explicit go is recorded in the (test) store only
     page.get_by_role('heading', name='Step 7 · Go live').wait_for()
     assert not (fresh.data / 'onboarding' / 'launch.json').exists()
-    page.get_by_role('button', name='Go live', exact=True).click()
+    page.locator('main section').get_by_role('button', name='Go live', exact=True).click()
     page.get_by_role('button', name='Pause posting').wait_for()
     assert page.locator('nav a').count() > 1
     assert json.loads((fresh.data / 'onboarding' / 'launch.json').read_text())['approved'] is True

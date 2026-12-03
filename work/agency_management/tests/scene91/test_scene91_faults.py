@@ -31,7 +31,11 @@ def _gone(pid, within=3):
     end = time.monotonic() + within
     while time.monotonic() < end:
         node = Path('/proc') / str(pid) / 'stat'
-        if not node.exists() or node.read_text().rsplit(')', 1)[1].split()[0] == 'Z':
+        try:
+            state = node.read_text().rsplit(')', 1)[1].split()[0]
+        except (FileNotFoundError, ProcessLookupError):
+            return True
+        if state == 'Z':
             return True
         time.sleep(.02)
     return False

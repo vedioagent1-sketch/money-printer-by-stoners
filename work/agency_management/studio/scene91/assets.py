@@ -176,7 +176,8 @@ def ingest_video(store, asset_id, source_file, start, frames, rights, source, cr
 
 def ingest_image(store, asset_id, source_file, rights, source, max_side=2400, crop=None, *, preserve_alpha=False):
     from PIL import Image
-    tmp = Path(tempfile.mkdtemp(prefix='scene91-ingest-', dir='/dev/shm'))
+    scratch = '/dev/shm' if Path('/dev/shm').is_dir() else None
+    tmp = Path(tempfile.mkdtemp(prefix='scene91-ingest-', dir=scratch))
     try:
         with Image.open(source_file) as src:
             img = src.convert('RGBA' if preserve_alpha else 'RGB')

@@ -52,7 +52,7 @@ def owner_writers():
 
 
 CODEX_TOOLS = {'WebSearch', 'WebFetch', 'Read'}
-_IMAGE = re.compile(r'(/[^\s,;"\']+\.(?:jpe?g|png|webp))', re.I)
+_IMAGE = re.compile(r'((?:[A-Z]:[/\\]|/)[^\s,;"\']+\.(?:jpe?g|png|webp))', re.I)
 
 
 def codex_with_tools(codex, tools, prompt):

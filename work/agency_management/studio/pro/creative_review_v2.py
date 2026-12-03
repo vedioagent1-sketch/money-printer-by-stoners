@@ -48,7 +48,7 @@ class Frames:
         for start in range(0, len(order), SELECT_BATCH):
             batch = order[start:start + SELECT_BATCH]
             expr = '+'.join(f'eq(n\\,{n})' for n in batch)
-            subprocess.run([self.ff, '-v', 'error', '-i', str(self.video), '-vf', f'select={expr}', '-vsync', '0',
+            subprocess.run([self.ff, '-v', 'error', '-i', str(self.video), '-vf', f'select={expr}', '-fps_mode', 'passthrough',
                             '-start_number', '0', '-y', str(tmp / '%04d.png')], check=True)
             for k, n in enumerate(batch):
                 src = tmp / f'{k:04d}.png'

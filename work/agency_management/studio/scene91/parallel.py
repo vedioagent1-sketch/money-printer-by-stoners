@@ -88,7 +88,11 @@ class ParallelProfile:
 
 
 def _host_available():
-    for line in Path('/proc/meminfo').read_text().splitlines():
+    try:
+        info = Path('/proc/meminfo').read_text()
+    except OSError:
+        return 0  # No verified memory reserve; admission must fail closed.
+    for line in info.splitlines():
         if line.startswith('MemAvailable:'):
             return int(line.split()[1]) * 1024
     return 0

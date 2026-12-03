@@ -217,7 +217,8 @@ body.setup-mode main { padding-top: 44px; max-width: 960px; }
 .setup-back[hidden] { display: none; }
 
 @media (max-width: 860px) {
-  .topbar { padding: 0 14px; } #conn, .topbar label.small { display: none; }
+  .topbar { height: auto; min-height: 60px; padding: 8px 14px; gap: 8px; flex-wrap: wrap; }
+  #conn, .topbar label.small { display: none; }
   .shell { grid-template-columns: 1fr; }
   nav#nav { position: static; height: auto; border-right: 0; border-bottom: 1px solid var(--hair); }
   main, body.setup-mode main { padding: 24px 16px 48px; }

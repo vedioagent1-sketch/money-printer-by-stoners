@@ -41,8 +41,8 @@ def test_release_center_approve_and_stale_conflict(site, page):
     page.goto(site.url + '/#/releases')
     row = page.locator('tbody tr', has_text='S20991231_1')
     row.wait_for()
-    page.once('dialog', lambda d: d.accept())
     row.get_by_role('button', name='Approve for YouTube').click()
+    page.get_by_role('dialog').get_by_role('button', name='Yes', exact=True).click()
     row.locator('.chip', has_text='approved').wait_for()
     folder = site.root / 'Daily' / DAY / 'S20991231_1'
     assert preflight.approved(folder, 'youtube')
@@ -58,14 +58,14 @@ def test_automatic_mode_needs_confirmation(site, page):
     page.goto(site.url + '/#/releases')
     auto = page.locator('input[name="mode-youtube"][value="auto"]')
     auto.wait_for()
-    page.once('dialog', lambda d: d.dismiss())
     auto.check()
-    page.wait_for_timeout(500)
+    page.get_by_role('dialog').get_by_role('button', name='Cancel').click()
+    page.locator('input[name="mode-youtube"][value="each"]:checked').wait_for()
     from studio import platforms
     cfg = type('C', (), {'root': site.root})
     assert platforms.load(cfg)['youtube']['approve'] == 'each'
-    page.once('dialog', lambda d: d.accept())
     page.locator('input[name="mode-youtube"][value="auto"]').check()
+    page.get_by_role('dialog').get_by_role('button', name='Turn on automatic posting').click()
     page.get_by_text('YouTube: automatic after all checks').wait_for()
     assert platforms.load(cfg)['youtube']['approve'] == 'auto'
     page.locator('input[name="mode-youtube"][value="each"]').check()
@@ -74,8 +74,10 @@ def test_automatic_mode_needs_confirmation(site, page):
 
 def test_emergency_stop_banner_on_every_screen(site, page):
     login(site, page)
-    page.once('dialog', lambda d: d.accept('browser test'))
     page.get_by_role('button', name='⛔ Stop all publishing').click()
+    dialog = page.get_by_role('dialog')
+    dialog.get_by_role('textbox').fill('browser test')
+    dialog.get_by_role('button', name='Stop all publishing').click()
     page.get_by_role('alert').filter(has_text='Publishing is STOPPED').wait_for()
     assert preflight.stopped(context.current())['reason'] == 'browser test'
     page.goto(site.url + '/#/quality')
@@ -92,8 +94,8 @@ def test_quality_and_repair(site, page):
     page.goto(site.url + '/#/video/S20991231_2')
     retry = page.get_by_role('button', name='Retry the stuck stages')
     retry.wait_for()
-    page.once('dialog', lambda d: d.accept())
     retry.click()
+    page.get_by_role('dialog').get_by_role('button', name='Yes', exact=True).click()
     page.get_by_text('Done: review').wait_for()
     st = json.loads((site.root / 'Daily' / DAY / 'S20991231_2' / 'state.json').read_text())
     assert st['stages']['review']['status'] == 'pending' and st['stages']['render']['status'] == 'done'
@@ -106,7 +108,7 @@ def test_theme_keyboard_and_small_screens(site, page):
     page.reload()
     page.get_by_role('heading', name='Overview').wait_for()
     assert page.evaluate("document.documentElement.dataset.theme") == 'dark'
-    assert page.evaluate("getComputedStyle(document.body).backgroundColor") == 'rgb(16, 20, 28)'
+    assert page.evaluate("getComputedStyle(document.body).backgroundColor") == 'rgb(9, 9, 11)'
     page.get_by_label('Theme').select_option('system')
     skip = page.get_by_role('link', name='Skip to content')
     skip.focus()
