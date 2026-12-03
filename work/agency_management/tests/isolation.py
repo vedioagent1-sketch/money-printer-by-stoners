@@ -54,7 +54,10 @@ def protect_file(path):
 
 
 def _within(path, root):
-    return path == root or os.path.commonpath([path, root]) == root
+    try:
+        return path == root or os.path.commonpath([path, root]) == root
+    except ValueError:              # Windows: different drives (C:\ temp vs D:\ checkout) - never inside each other
+        return False
 
 
 def blocked(path):
