@@ -9,7 +9,7 @@ in the cloud except the accounts you sign in to.
                       │
         ┌─────────────▼─────────────┐
         │  Dashboard  :8765         │  dashboard.py · dashboard_web/ (HTML + JS, no build step)
-        │  My channel · Live work · │  every question to you is an in-page dialog (core/ask.js)
+        │  My channel · Factory Floor │  every question to you is an in-page dialog (core/ask.js)
         │  Release · Repair · ...   │
         └─────────────┬─────────────┘
                       │ start / pause / stop · orders · approvals · settings
@@ -36,12 +36,12 @@ in the cloud except the accounts you sign in to.
 |---|---|---|
 | research | AI (Claude, web) | `evidence.json` - facts, each from 2+ sources |
 | script | AI | `script.json` (chapters) + `art_plan.json` (cast + one prompt per picture) |
-| art | browser | `art/inbox/*.png` - drawn in your ChatGPT, receipts in `art/raw/` |
+| art | browser, local render, AI review | Animation-enabled jobs screen the opening before bulk art. Pictures are saved to `art/inbox/` and request receipts to `art/raw/`. Up to four ChatGPT tabs run by default, within the picture allowance. |
 | animate | CPU | `art/layers/` - figure cut-outs and inpainted backgrounds |
 | voice | CPU | `narration/` - Kokoro voice, word timings |
-| render | CPU | `video.mp4` (16:9), `subtitles.srt`, one Short per chapter |
+| render | CPU | `video.mp4` (16:9) and a separate subtitle file. Only chapter titles and short factual labels appear in the image. |
 | review | AI | `creative_qc.json`, `review.json`, `reports/edit_measure.json` - pass at 80/100 |
-| shorts | - | one `youtube_comic_short` job per chapter |
+| shorts | CPU, AI | One vertical job per chapter after the long export is reviewed. Each new Short gets its own reviewed export and word-by-word captions. |
 | package · upload | browser | release check, then YouTube after your approval |
 
 A stage that fails is retried; a quality hold is not - it waits for you. **Stop** writes a "stopped by the owner"

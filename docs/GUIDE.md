@@ -14,7 +14,7 @@ the dashboard's **My channel** page. Until you go live, that page is all you see
 | **You need first** | `sudo apt install python3 python3-venv ffmpeg build-essential` | `brew install python@3.12 ffmpeg` and `xcode-select --install` | Python 3.11+ from python.org (tick *Add python.exe to PATH*) and the Microsoft Visual C++ Redistributable (x64) |
 | **Install** | `./install.sh` | double-click `Install.command` (first time: right-click → Open) | double-click `Install.bat` |
 
-Get the code with `git clone https://github.com/<you>/money-printer-by-stoners.git` (or GitHub's *Code → Download
+Get the code with `git clone https://github.com/vedioagent1-sketch/money-printer-by-stoners.git` (or GitHub's *Code → Download
 ZIP*), then run the installer for your system. It installs the Python packages, downloads the free AI models,
 voices and fonts (about 3 GB the first time; on Windows also FFmpeg), prints your **dashboard key** - copy it
 somewhere safe - and opens **http://127.0.0.1:8765**. Lost the key? Run the installer with `--new-key`. Running it
@@ -85,6 +85,14 @@ Check the summary and press **Go live**. My channel becomes your channel's home:
 for you, what was posted. The full dashboard (Live work, Production pipeline, Release center, Repair center,
 Platform settings) opens up.
 
+<img src="images/setup-7-go-live.png" alt="Step 7: review the settings before going live" width="90%">
+
+## Factory Floor
+
+Open **Live work → Factory Floor** to see saved pictures in the scene folder and progress reported by the render worker.
+
+<img src="images/factory-floor.png" alt="Factory Floor showing saved picture thumbnails and reported render progress for an example episode" width="100%">
+
 ---
 
 ## Everyday controls
@@ -98,6 +106,11 @@ Platform settings) opens up.
 | change budgets, simultaneous ChatGPT pictures, times, or approval | **Platform settings → YouTube** |
 | order a one-off video | **Special orders → Comic story** |
 | ask a question in plain words | **Assistant → Ask Claude** (needs Claude) |
+
+The picture concurrency setting lives under **Platform settings → YouTube → Simultaneous ChatGPT pictures**.
+It defaults to four and accepts one to five. Lower it if your ChatGPT account hits limits. The per-video picture allowance is separate.
+
+<img src="images/platform-settings.png" alt="Platform settings with the simultaneous ChatGPT pictures control under YouTube" width="90%">
 
 ## Running it again later
 
@@ -126,9 +139,6 @@ Codex, plus a free ChatGPT account - slower pictures, same videos.
 - **Pictures stop with "ChatGPT picture limit"** - the factory waits and resumes; nothing is lost.
 - **The dashboard asks something and nothing happens** - questions appear as a box on the page; look for it.
 - **Tests:** `cd work/agency_management && ../comic_pipeline/.venv/bin/python -m pytest -q tests`
-
-The simultaneous-pictures setting defaults to four (range one to five). Lower it if your ChatGPT account hits limits.
-It controls how many requests can run together. The picture allowance per video is a separate setting.
 
 ## After updating the factory
 

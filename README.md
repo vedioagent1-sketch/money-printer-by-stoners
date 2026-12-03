@@ -24,7 +24,7 @@ a new setup about every three seconds, selected character-action clips when enab
 Long videos use chapter cards and occasional factual labels. Shorts use a vertical layout and word-by-word captions,
 and each Short gets its own creative review.
 
-<p align="center"><img src="docs/images/pipeline.svg" alt="How one video is made: topic, research, script, pictures, motion, voice, render, review, Shorts, YouTube" width="100%"></p>
+<p align="center"><img src="docs/images/pipeline.svg" alt="How one video is made: topic, research, script, opening screen, pictures and motion, voice, long render and review, Shorts and review, YouTube" width="100%"></p>
 
 ## Factory Floor
 
@@ -35,7 +35,7 @@ and each Short gets its own creative review.
 ## Set up in minutes
 
 ```bash
-git clone https://github.com/<you>/money-printer-by-stoners.git
+git clone https://github.com/vedioagent1-sketch/money-printer-by-stoners.git
 cd money-printer-by-stoners
 ./install.sh
 ```
