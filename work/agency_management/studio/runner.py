@@ -241,6 +241,13 @@ class Runner:
         eligible = {v.dir: v for v in self.discover()}
         known = {**eligible, **{v.dir: v for v in self.existing()}}
         valid = {d: st for d, v in known.items() if (st := self._state(v)) is not None}
+        # A remake requested through My channel stays eligible after its original production date rolls out.
+        if platforms.needs_main(self.cfg, False):
+            daily = Path(self.cfg.daily)
+            eligible.update({d: known[d] for d, st in valid.items()
+                             if d.parent.parent == daily and st.get('owner_remake') is True
+                             and st.get('kind') == 'youtube' and st.get('format') == 'long'
+                             and st.get('status') in ('pending', 'waiting', 'running')})
         busy = {}
         running = {}
         for d, st in valid.items():
@@ -633,7 +640,7 @@ def reset_for_retry(v):
     return reset
 
 
-def rerun_from(v, stage_id):
+def rerun_from(v, stage_id, *, owner_remake=False):
     """Run one finished stage again, and every stage after it (their results depend on it): e.g. 'render' for a fresh
     export with new technical QC, 'review' for a fresh visual review. The new export has a new fingerprint, so every
     approval of the old one stops counting by itself. Refused while a stage runs, and for a video that was posted or
@@ -657,5 +664,7 @@ def rerun_from(v, stage_id):
             cur['stages'].setdefault(i, {}).update(status='pending', attempts=0, retry_at=None, wait_reason=None, error=None,
                                     mechanic=False, note=None, ended=None)
         cur['status'] = 'pending'
+        if owner_remake:
+            cur['owner_remake'] = True
     v.update(fn)
     return again

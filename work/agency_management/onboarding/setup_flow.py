@@ -366,7 +366,7 @@ def first_video_remake(store: Store, cfg, pictures: int | None = None) -> dict[s
         data['youtube']['comic_images'] = int(pictures)
         platforms.save(cfg, data)                # the approval mode is unchanged, so no posting confirmation is needed
     try:
-        runner.rerun_from(Video(folder), 'script')
+        runner.rerun_from(Video(folder), 'script', owner_remake=True)
     except runner.RepairRefused as exc:
         raise ValueError(str(exc) + ' - press Stop first') from exc
     interventions.record(folder, 'rerun', f'script again from My channel (remake, {_picture_budget(cfg)} pictures)',

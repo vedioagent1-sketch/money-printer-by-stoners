@@ -67,3 +67,29 @@ def test_platform_disabled_worker_still_finishes_without_upload(studio, monkeypa
     assert state(folder)['stages']['render']['status'] == 'done'
     assert state(folder)['stages']['upload']['status'] == 'pending'
     assert started == [(folder, 'render')]
+
+
+def test_explicit_long_remake_runs_after_its_day_expires_without_reopening_other_jobs(studio, monkeypatch):
+    from studio.runner import rerun_from
+    from studio.state import create
+
+    today = dt.datetime(2026, 12, 4)
+    old = today.date() - dt.timedelta(days=2)
+    pipe = [{'id': 'script', 'step': 'tests.fakes:step', 'needs': ['ai']},
+            {'id': 'art', 'step': 'tests.fakes:step', 'needs': ['browser']}]
+    cfg, runner = studio(pipes=fake_pipes(youtube=pipe), now=lambda: today)
+    remake = add_job(cfg, 'L20261202_1', day=old, fmt='long')
+    unrelated = add_job(cfg, 'L20261202_2', day=old, fmt='long')
+    for folder in (remake, unrelated):
+        job = folder.parent / 'jobs' / f'{folder.name}.json'
+        create(folder, 'youtube', pipe, job=str(job), format='long')
+    rerun_from(Video(remake), 'script', owner_remake=True)
+    started = []
+    monkeypatch.setattr(workers, 'start', lambda cfg, v, stage, *args: started.append((v.dir, stage['id'])) or 9412)
+    monkeypatch.setattr(workers, 'finished', lambda _: False)
+    runner.tick()
+    assert started == [(remake, 'script')]
+    workers.write_result(Video(remake), 'script', {'ok': True})
+    runner.tick()
+    assert started == [(remake, 'script'), (remake, 'art')]
+    assert state(unrelated)['stages']['script']['status'] == 'pending'

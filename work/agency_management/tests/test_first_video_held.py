@@ -55,9 +55,9 @@ def test_remake_saves_the_typed_picture_count_first(tmp_path, monkeypatch):
     from studio import platforms, runner
     store, folder, cfg = _first(tmp_path, {'research': {'status': 'done'}, 'script': {'status': 'done'}})
     ran = []
-    monkeypatch.setattr(runner, 'rerun_from', lambda v, sid: ran.append(sid))
+    monkeypatch.setattr(runner, 'rerun_from', lambda v, sid, **kw: ran.append((sid, kw)))
     f.first_video_remake(store, cfg, 150)
-    assert platforms.load(cfg)['youtube']['comic_images'] == 150 and ran == ['script']
+    assert platforms.load(cfg)['youtube']['comic_images'] == 150 and ran == [('script', {'owner_remake': True})]
     with pytest.raises(ValueError):
         f.first_video_remake(store, cfg, 500)
     assert platforms.load(cfg)['youtube']['comic_images'] == 150
