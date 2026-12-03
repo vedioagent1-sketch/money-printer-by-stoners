@@ -54,16 +54,36 @@ class Config(dict):
         that plan. The original installation, which has no chosen plan, is not affected."""
         onb = self.root / 'onboarding'
         try:
-            active = json.loads((onb / 'active.json').read_text(encoding='utf-8')).get('key')
-        except (OSError, ValueError):
-            return True
-        if not active:
-            return True
-        try:
-            go = json.loads((onb / 'launch.json').read_text(encoding='utf-8'))
+            active = json.loads((onb / 'active.json').read_text(encoding='utf-8-sig'))
+        except FileNotFoundError:
+            # Original installations with no onboarding records keep the legacy path. Missing state in an
+            # installation with channel/launch records is damage, not authorization.
+            try:
+                return not (onb / 'launch.json').exists() and not any((onb / 'channels').glob('*/channel.json'))
+            except OSError:
+                return False
         except (OSError, ValueError):
             return False
-        return bool(go.get('approved')) and go.get('key') == active
+        if not isinstance(active, dict):
+            return False
+        key = active.get('key')
+        if key is None:
+            return active.get('legacy') is True
+        if not isinstance(key, str) or not key.strip() or Path(key).name != key or key in ('.', '..'):
+            return False
+        try:
+            go = json.loads((onb / 'launch.json').read_text(encoding='utf-8-sig'))
+        except (OSError, ValueError):
+            return False
+        if not isinstance(go, dict) or go.get('approved') is not True or go.get('key') != key:
+            return False
+        if (onb / 'channels' / key / 'first_video.json').is_file():
+            from onboarding.setup_flow import watched_first_binding
+            from onboarding.store import Store
+
+            binding = watched_first_binding(Store(self.root), key)
+            return binding is not None and go.get('comic_binding') == binding
+        return True
 
 
 def _abs(p, base):

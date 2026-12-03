@@ -1,4 +1,4 @@
-"""Long-form comic story episode -> one 16:9 long video + one vertical Short per chapter (same pictures, clips
+"""Long-form Comic Consequences episode -> one 16:9 long video + one vertical Short per chapter (same pictures, clips
 and voice; renderer: ffrender.py). Format after the reference channels (Rover Explains "The ENTIRE History of ...",
 Born in Lore "... Entire Life in 10 Minutes"): ONE character's whole story in chapters, cuts every 2-3 s, clean
 pictures with chapter cards and NO burned-in captions (subtitles: renders/long.en.srt, uploaded to YouTube).
@@ -49,7 +49,7 @@ def _norm(t):
     return re.sub(r'[^a-z0-9]', '', t.lower())
 
 
-def script_words(text, heard):
+def script_words(text, heard, *, mark_measured=False):
     """The script's own words (correct spelling) with Whisper's timings, matched in order."""
     toks = text.split()
     a, b = [_norm(t) for t in toks], [_norm(w['word']) for w in heard]
@@ -58,6 +58,10 @@ def script_words(text, heard):
         for k in range(blk.size):
             w = heard[blk.b + k]
             out[blk.a + k] = {'word': toks[blk.a + k], 'start': w['start'], 'end': w['end']}
+    if mark_measured:
+        for w in out:
+            if w is not None:
+                w['measured'] = True
     # words Whisper heard differently: spread them between their timed neighbours
     for i, w in enumerate(out):
         if w is None:
@@ -70,25 +74,94 @@ def script_words(text, heard):
     return out
 
 
-def narrate(ep):
+_YEAR = re.compile(r'(?<![\w#])(?:18|19|20)\d{2}(?![\w,.]\d|\w)')
+_UNITS = 'zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen'.split()
+_TENS = ['', '', 'twenty', 'thirty', 'forty', 'fifty', 'sixty', 'seventy', 'eighty', 'ninety']
+
+
+def _say_number_under_100(n):
+    if n < 20:
+        return _UNITS[n]
+    return _TENS[n // 10] + ('-' + _UNITS[n % 10] if n % 10 else '')
+
+
+def spoken_text(text, overrides=None):
+    """Apply pronunciation rules to the TTS copy only; captions and fact-checked text keep digits."""
+    for key, value in sorted((overrides or {}).items(), key=lambda x: -len(x[0])):
+        if key and isinstance(value, str):
+            text = re.sub(r'(?<!\w)' + re.escape(key) + r'(?!\w)', lambda _: value, text)
+
+    def date(m):
+        before = text[:m.start()]
+        after = text[m.end():]
+        lead = re.search(r'\b(?:in|since|until|by|from|during|around|year|of|after|before)\s*$', before, re.I)
+        nearby_month = re.search(r'\b(?:January|February|March|April|May|June|July|August|September|October|November|December)\b[^.!?]{0,30}$', before, re.I)
+        period = re.match(r"\s+(?:comic|edition|release|run|story|annual|series)\b|['’]s\b|\s*[-–]\s*(?:18|19|20)\d{2}\b", after, re.I)
+        range_end = re.search(r'\b(?:18|19|20)\d{2}\s*[-–]\s*$', before)
+        not_year = re.search(r'(?:#|\b(?:issue|number|page|chapter|no\.))\s*$', before, re.I)
+        if not_year or not (lead or nearby_month or period or range_end):
+            return m[0]
+        year = int(m[0]); century, tail = divmod(year, 100)
+        if century == 20 and tail < 10:
+            return 'two thousand' + (' ' + _UNITS[tail] if tail else '')
+        return _say_number_under_100(century) + (' hundred' if not tail else (' oh ' if tail < 10 else ' ') + _say_number_under_100(tail))
+
+    return _YEAR.sub(date, text)
+
+
+CUE_LEAD_FRAMES = 5
+
+
+def cue_indices(ch):
+    """Validate that each picture names one unique, spoken phrase, in chapter order."""
+    cues = ch.get('cues')
+    if not isinstance(cues, dict) or set(cues) != set(ch.get('art') or []):
+        raise ValueError('each picture needs one exact spoken cue')
+    tokens = [_norm(w) for w in ch['text'].split()]
+    found = {}
+    previous = -1
+    for key in ch['art']:
+        phrase = cues[key]
+        n = [_norm(w) for w in phrase.split()] if isinstance(phrase, str) else []
+        if not 2 <= len(n) <= 12 or not all(n):
+            raise ValueError(f'{key}: cue needs 2–12 spoken words')
+        matches = [i for i in range(len(tokens) - len(n) + 1) if tokens[i:i+len(n)] == n]
+        if len(matches) != 1 or matches[0] <= previous:
+            raise ValueError(f'{key}: cue is absent, ambiguous, or out of order')
+        previous = matches[0]
+        found[key] = previous
+    return found
+
+
+def _cue_starts(ch, art, words, dur):
+    indices = cue_indices(ch)
+    if len(words) != len(ch['text'].split()):
+        raise ValueError('narration timings do not match the chapter text')
+    fps = ffrender.FPS
+    starts = [0.0] + [max(0, (round(words[indices[k]]['start'] * fps) - CUE_LEAD_FRAMES) / fps) for k in art[1:]]
+    if any(b - a < .5 for a, b in zip(starts, starts[1:] + [dur])):
+        raise ValueError('picture cues are too close; choose distinct action beats')
+    return starts
+
+def narrate(ep, *, skip_chapters=()):
     from studio.scene91 import episode
     ep = Path(ep)
     sc = load(ep)
     for ch in sc['chapters']:
+        if ch['id'] in skip_chapters:
+            continue
         d = ep / 'narration' / ch['id']
         d.mkdir(parents=True, exist_ok=True)
         lines = []
         for i, s in enumerate(sentences(ch['text'])):
-            spoken = s
-            for k, v in sc.get('spoken', {}).items():
-                spoken = spoken.replace(k, v)
+            spoken = spoken_text(s, sc.get('spoken'))
             lines.append({'id': f'L{i + 1}', 'text': spoken, 'gapBefore': 0.0 if i == 0 else 0.15})
         (d / 'raw').mkdir(exist_ok=True)
         episode.narrate({'voice': 'kokoro_michael', 'lines': lines, 'tailSeconds': 0.6}, d / 'raw')
         subprocess.run(['ffmpeg', '-nostdin', '-v', 'error', '-y', '-i', str(d / 'raw' / 'narration.wav'),
                         '-af', f'atempo={PACE}', '-ar', '48000', str(d / 'narration.wav')], check=True)
         heard = episode.align(d, next(WHISPER.iterdir()))           # on the paced audio: timings are final
-        words = script_words(ch['text'], heard)
+        words = script_words(ch['text'], heard, mark_measured=ch.get('measured_cues', False))
         (d / 'words.json').write_text(json.dumps(words, indent=1))
         dur = float(subprocess.run(['ffprobe', '-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0',
                                     str(d / 'narration.wav')], capture_output=True, text=True).stdout)
@@ -109,7 +182,9 @@ def shots_for(ep, ch, words, dur, offset=0.0, max_len=3.6):
     art = [k for k in ch['art'] if (Path(ep) / 'art' / 'inbox' / f'{k}.png').is_file()]
     if not art:
         raise RuntimeError(f"chapter {ch['id']} has no picture")
-    if len(art) <= len(sents):                   # a picture covers whole sentences
+    if ch.get('cues') is not None:
+        starts = _cue_starts(ch, art, words, dur)
+    elif len(art) <= len(sents):                   # legacy chapter has no named cues
         per = len(sents) / len(art)
         starts = [bounds[min(len(bounds) - 1, round(ai * per))] for ai in range(len(art))]
     else:                                        # more pictures than sentences: split the spoken words evenly
@@ -117,6 +192,9 @@ def shots_for(ep, ch, words, dur, offset=0.0, max_len=3.6):
                   for ai in range(len(art))]
         starts[0] = 0.0
     shots, k = [], 0
+    # Factory episodes play only clips accepted by the animation stage. Legacy standalone episodes keep their behavior.
+    receipt = Path(ep) / 'animation.json'
+    approved = set(json.loads(receipt.read_text()).get('clips', [])) if receipt.is_file() else None
     for ai, key in enumerate(art):
         s0 = starts[ai]
         s1 = starts[ai + 1] if ai < len(art) - 1 else dur
@@ -124,7 +202,19 @@ def shots_for(ep, ch, words, dur, offset=0.0, max_len=3.6):
             continue
         clip = Path(ep) / 'animation-test' / 'mp4' / f'{key}.mp4'
         still = Path(ep) / 'art' / 'inbox' / f'{key}.png'
-        n = min(4, max(1, round((s1 - s0) / max_len + 0.49)))     # at most 4 cuts on one picture (judge-video)
+        if approved is not None and key in approved and clip.is_file():
+            span = s1 - s0
+            preserve = ch.get('preserve_action_end', False)
+            end = min(s1, s0 + 3.7) if preserve else (s1 if span <= 3.4 else s0 + 3.)
+            shot = {'src': str(clip), 'start': round(s0 + offset, 3), 'end': round(end + offset, 3),
+                    'move': 'in', 'frame': 'wide', 'safe_frame': True}
+            if preserve:
+                shot['hold_action'] = min(span, 3.)
+            shots.append(shot)
+            s0 = end
+            if s0 >= s1:
+                continue
+        n = 1 if ch.get('cues') is not None else min(4, max(1, round((s1 - s0) / max_len + 0.49)))     # at most 4 cuts on one picture (judge-video)
         # one picture, several shots: cut between a wide view and a close-up on the figure, each moving one way,
         # never the same view sliding back and forth (owner, 2 Dec 2026: "still image bouncing left right")
         plan = [('wide', ('in', 'out')[ai % 2]), ('close', 'in'), ('medium', ('left', 'right')[ai % 2]), ('close', 'out'),
@@ -132,10 +222,10 @@ def shots_for(ep, ch, words, dur, offset=0.0, max_len=3.6):
         for j in range(n):
             a = s0 + (s1 - s0) * j / n
             b = s0 + (s1 - s0) * (j + 1) / n
-            src = clip if (j == 0 and clip.is_file()) else still
+            src = clip if (j == 0 and approved is None and clip.is_file()) else still
             frame, move = plan[j % len(plan)]
             shots.append({'src': str(src), 'start': round(a + offset, 3), 'end': round(b + offset, 3),
-                          'move': move, 'frame': frame})
+                          'move': move, 'frame': frame, 'safe_frame': ch.get('cues') is not None})
             k += 1
     return shots
 
@@ -149,7 +239,7 @@ def callouts_for(ch, words, offset=0.0):
     return out
 
 
-def render(ep):
+def render(ep, *, include_shorts=True, progress=None):
     ep = Path(ep)
     sc = load(ep)
     r = ep / 'renders'
@@ -166,8 +256,9 @@ def render(ep):
                 'words': words, 'shots': shots_for(ep, ch, words, dur),
                 'titles': [{'text': ch['hook'], 'start': 0.0, 'end': min(3.2, dur), 'pos': 'top'}],
                 'callouts': callouts_for(ch, words)}
-        ffrender.render(spec)
-        ffrender.srt(words, r / f'short-{ch["id"]}.srt')
+        if include_shorts:
+            ffrender.render(spec, **({"progress": lambda event: progress({**event, "layout": "short", "chapter": ch["id"]})} if progress else {}))
+            ffrender.srt(words, r / f'short-{ch["id"]}.srt')
         chapter_shots[ch['id']] = {'duration': dur, 'shots': spec['shots'], 'titles': spec['titles'],
                                    'callouts': spec['callouts'], 'start_in_long': round(t, 3)}
         shorts.append(ch)
@@ -175,6 +266,13 @@ def render(ep):
         long_words += [{**w, 'start': round(w['start'] + t, 3), 'end': round(w['end'] + t, 3)} for w in words]
         long_shots += shots_for(ep, ch, words, dur, offset=t, max_len=2.6)      # reference channels: a new shot every ~2.5 s
         long_titles.append({'text': ch['title'], 'start': round(t, 3), 'end': round(t + 2.6, 3), 'pos': 'top'})
+        if ch.get('long_labels'):
+            for key, start in zip(ch['art'], _cue_starts(ch, ch['art'], words, dur)):
+                label = ch['long_labels'].get(key)
+                # The chapter/episode title has this space first.
+                if label and start >= 3.5:
+                    long_titles.append({'text': label, 'start': round(t + start, 3),
+                                        'end': round(t + min(dur, start + 2.3), 3), 'pos': 'top', 'kind': 'label'})
         parts.append(str(d / 'narration.wav'))
         t += dur
     (r / 'parts.txt').write_text(''.join(ffrender.ff_list_line(p) for p in parts))
@@ -184,12 +282,23 @@ def render(ep):
     # long video: clean pictures and chapter cards, NO burned-in captions; subtitles are a separate file for YouTube
     ffrender.render({'layout': 'long', 'out': str(r / 'long.mp4'), 'narration': str(r / 'long-narration.wav'),
                      'words': long_words, 'captions': False, 'shots': long_shots, 'titles': long_titles,
-                     'callouts': []})                 # slam-in words are a Shorts device; the long video stays clean
+                     'callouts': []}, **({'progress': lambda event: progress({**event, 'layout': 'long', 'chapter': None})}
+                                        if progress else {}))  # slam-in words are for Shorts
     ffrender.srt(long_words, r / 'long.en.srt')
     (r / 'shots.json').write_text(json.dumps({'long': {'duration': round(t, 3), 'shots': long_shots, 'titles': long_titles,
-                                                       'callouts': []}, 'chapters': chapter_shots}, indent=1))
+                                                       'callouts': []}, 'chapters': chapter_shots, 'shorts_deferred': not include_shorts}, indent=1))
     drafts(ep, sc, shorts)
-    print('long', round(t, 1), 's;', len(shorts), 'shorts')
+    print('long', round(t, 1), 's;', len(shorts), 'shorts' if include_shorts else 'shorts deferred until review')
+
+
+def render_reviewed_short(parent, chapter, shots, target):
+    """Render using the already-reviewed parent's fixed shot plan, into the child job only."""
+    base = Path(parent) / 'narration' / chapter
+    words = json.loads((base / 'words.json').read_text())
+    ffrender.render({'layout': 'short', 'out': str(target / 'video.mp4'),
+                     'narration': str(base / 'narration.wav'), 'words': words,
+                     'shots': shots['shots'], 'titles': shots['titles'], 'callouts': shots['callouts']})
+    ffrender.srt(words, target / 'subtitles.srt')
 
 
 def drafts(ep, sc, chapters):

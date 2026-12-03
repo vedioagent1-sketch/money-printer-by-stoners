@@ -83,6 +83,10 @@ def test_emergency_stop_banner_on_every_screen(site, page):
     page.goto(site.url + '/#/quality')
     page.get_by_role('alert').filter(has_text='browser test').wait_for()
     page.get_by_role('button', name='▶ Resume publishing').click()
+    page.get_by_role('dialog').get_by_role('button', name='Cancel').click()
+    assert preflight.stopped(context.current()) is not None
+    page.get_by_role('button', name='▶ Resume publishing').click()
+    page.get_by_role('dialog').get_by_role('button', name='Resume publishing').click()
     page.locator('#stopped').wait_for(state='hidden')      # (wait_for_function would need eval: the CSP forbids it)
     assert preflight.stopped(context.current()) is None
 
@@ -188,4 +192,34 @@ def test_setup_mode_shows_my_channel_and_blocks_full_dashboard_links(site, page,
     page.get_by_role('heading', level=1, name='My channel').wait_for()
     assert page.url.endswith('#/start')
     assert page.get_by_role('heading', name='Production pipeline').count() == 0
+    assert page.errors == []
+
+
+def test_factory_floor_displays_only_reported_progress(site, page):
+    from studio.state import write_json
+    from PIL import Image
+
+    folder = site.root / 'Daily' / DAY / 'L20991231_9'
+    inbox = folder / 'art' / 'inbox'
+    inbox.mkdir(parents=True)
+    Image.new('RGB', (64, 40), 'purple').save(inbox / 'A1.png')
+    write_json(folder / 'art_receipts.json', {'pictures': {'A1': {'ok': True}}})
+    write_json(folder / 'state.json', {'title': 'Factory Floor test job', 'status': 'running',
+                                       'pipeline': [{'id': 'render'}],
+                                       'stages': {'render': {'status': 'running', 'started': 'expected-attempt'}}})
+    report = folder / 'reports' / 'render_progress.json'
+    write_json(report, {'phase': 'shots', 'started': 'old-attempt', 'done': 9, 'total': 10})
+    login(site, page)
+    page.goto(site.url + '/static/factory-floor.html?job=L20991231_9')
+    page.get_by_text('Factory Floor test job', exact=True).wait_for()
+    page.get_by_text('1 picture saved', exact=True).wait_for()
+    page.get_by_text('Detailed progress not reported', exact=False).wait_for()
+    assert page.locator('progress').get_attribute('value') is None
+    write_json(report, {'phase': 'shots', 'started': 'expected-attempt', 'done': 2, 'total': 10, 'shot': 3, 'layout': 'long'})
+    page.get_by_role('button', name='↻ Refresh').click()
+    page.get_by_text('2 / 10 reported', exact=False).wait_for()
+    assert page.locator('progress').get_attribute('value') == '2'
+    motion = page.get_by_role('button', name='Pause motion')
+    motion.click()
+    assert page.get_by_role('button', name='Resume motion').get_attribute('aria-pressed') == 'true'
     assert page.errors == []

@@ -99,32 +99,62 @@ subscribe('connection', c => {
   document.body.classList.toggle('stale', !c.ok);
 });
 
-// emergency stop: always visible, reflects the server's real state
+// Never turn a failed status request into an apparent publishing resume.
 const stopBtn = document.getElementById('stop');
-let stopped = null;
-async function loadStop() {
-  try { stopped = (await get('/api/platforms')).stopped; } catch { stopped = null; }
-  stopBtn.textContent = stopped ? '▶ Resume publishing' : '⛔ Stop all publishing';
-  stopBtn.classList.toggle('danger', !stopped);
+let stopped = null, knownStop = false, pendingStop = false, readingStop = null;
+function drawStop() {
+  stopBtn.textContent = stopped && knownStop ? '▶ Resume publishing' : '⛔ Stop all publishing';
+  stopBtn.classList.toggle('danger', !(stopped && knownStop));
+  stopBtn.disabled = pendingStop;
   document.getElementById('stopped').hidden = !stopped;
-  document.getElementById('stopped-reason').textContent = stopped && stopped.reason ? `: ${stopped.reason}` : '';
+  const lastReason = stopped?.reason ? ': ' + stopped.reason : '';
+  document.getElementById('stopped-reason').textContent = lastReason + (stopped && !knownStop ? ' (last known state; cannot verify connection)' : '');
+}
+function loadStop() {
+  if (readingStop) return readingStop;
+  readingStop = (async () => {
+    try { stopped = (await get('/api/platforms')).stopped; knownStop = true; }
+    catch { knownStop = false; }
+    finally { drawStop(); readingStop = null; }
+  })();
+  return readingStop;
 }
 stopBtn.addEventListener('click', async () => {
-  const stop = !stopped;
-  const reason = stop ? await askText('Stop ALL publishing now? Why (optional)', 'Stop all publishing') : '';
-  if (stop && reason === null) return;
-  stopBtn.disabled = true;
+  if (pendingStop) return;
+  pendingStop = true;
+  drawStop();
   try {
-    const res = await post('/api/publishing', {stop, reason});
-    announce(res.msg || (stop ? 'Publishing stopped' : 'Publishing resumed'));
+    const wantsResume = stopped && knownStop;
+    if (wantsResume) {
+      await loadStop();
+      if (!knownStop || !stopped) {
+        announce('Publishing status changed or could not be verified. No settings were changed.');
+        return;
+      }
+      const before = JSON.stringify(stopped);
+      if (!(await askConfirm('Resume publishing? Videos that pass checks may be posted according to your settings.', 'Resume publishing'))) return;
+      await loadStop();
+      if (!knownStop || JSON.stringify(stopped) !== before) {
+        announce('The stop changed while you were deciding. Nothing was resumed.');
+        return;
+      }
+      const res = await post('/api/publishing', {stop: false});
+      announce(res.msg || 'Publishing resumed');
+    } else {
+      const reason = await askText('Stop ALL publishing now? Why (optional)', 'Stop all publishing');
+      if (reason === null) return;
+      const res = await post('/api/publishing', {stop: true, reason});
+      announce(res.msg || 'Publishing stopped');
+    }
   } catch (err) {
     announce(err.message);
-    askConfirm(err.message, 'OK');
+    await askConfirm(err.message, 'OK');
   } finally {
-    stopBtn.disabled = false;
-    loadStop();
+    pendingStop = false;
+    await loadStop();
     refreshNow();
   }
 });
+subscribe('state', () => loadStop()); // piggyback the existing ~15-second status refresh
 loadStop();
 start();

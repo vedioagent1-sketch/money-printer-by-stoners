@@ -1,4 +1,4 @@
-"""One ffmpeg renderer for both comic story formats, from the same pictures, clips, narration and word timings.
+"""One ffmpeg renderer for both Comic Consequences formats, from the same pictures, clips, narration and word timings.
 
   layout "long"  1920x1080: pictures full frame with a slow camera move, clips, chapter title cards.
   layout "short" 1080x1920: the FULL landscape picture in the middle (nothing cropped away) over a blurred, darkened
@@ -91,6 +91,28 @@ def shot_clip(shot, layout, tmp, i):
     xexpr = f'(iw-iw/zoom)/2+{dx}*(iw-iw/zoom)*0.45*(on/{n}-0.5)'
     yexpr = f'(ih-ih/zoom)/2+{dy}*(ih-ih/zoom)*0.45*(0.5-on/{n})'
     still = src.suffix.lower() in ('.png', '.jpg', '.jpeg', '.webp')
+    if shot.get('safe_frame'):
+        # The foreground always fits; only its soft backdrop may crop. No face detection guess or camera punch
+        # can remove pixels from this source, and generated action clips keep their original camera.
+        title_band = round(H * .16) if layout == 'long' and shot.get('title_band') else 0
+        box_h = H - title_band if layout == 'long' else round(W * 2 / 3)
+        y = f'{title_band}+({box_h}-h)/2' if layout == 'long' else str(round(H * .30)) + '+(' + str(box_h) + '-h)/2'
+        motion = shot.get('hold_action') if not still else None
+        if still:
+            inp = ['-loop', '1', '-framerate', str(FPS), '-i', str(src)]
+        else:
+            inp = ([] if motion else ['-stream_loop', '-1']) + ['-i', str(src)]
+        timeline = (f'trim=duration={motion:.6f},setpts=PTS-STARTPTS,'
+                    f'tpad=stop_mode=clone:stop_duration={dur:.6f},' if motion else '')
+        expr = (f'[0:v]fps={FPS},{timeline}split=2[a][b];'
+                f'[a]scale={W//4}:{H//4}:force_original_aspect_ratio=increase,crop={W//4}:{H//4},'
+                f'gblur=sigma=12,eq=brightness=-0.25:saturation=0.74,scale={W}:{H},setsar=1[bg];'
+                f'[b]scale={W}:{box_h}:force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1[fg];'
+                f'[bg][fg]overlay=(W-w)/2:{y},setsar=1,format=yuv420p[v]')
+        run(['ffmpeg', '-nostdin', '-v', 'error', '-y', '-threads', '2', *inp,
+             '-filter_complex_threads', '2', '-filter_complex', expr, '-map', '[v]', '-frames:v', str(n), '-an',
+             '-c:v', 'libx264', '-threads', '2', '-preset', 'veryfast', '-crf', '16', '-r', str(FPS), str(out)])
+        return out
     if still and layout == 'long':
         # the episode-4 look: a 2.5D camera move through the picture (figure and room on separate layers)
         import motion25d
@@ -201,6 +223,13 @@ def ass(spec, path):
             lines.append(f'Dialogue: 0,{ts(w["start"])},{ts(w1)},Box,,0,0,0,,{{\\an2\\pos({x + ww / 2:.0f},{cap_y})\\1a&HFF&}}{tok}')
             x += ww + measure(' ')
     for t in spec.get('titles', []):
+        if layout == 'long' and t.get('kind') == 'label':
+            y = round(H * .055)
+            size = round(H * .052)
+            txt = t['text'].upper()
+            lines.append(f'Dialogue: 2,{ts(t["start"])},{ts(t["end"])},Title,,0,0,0,,'
+                         rf'{{\an8\pos({W // 2},{y})\fs{size}\bord2\shad1}}{txt}')
+            continue
         y = round(H * (0.10 if t.get('pos', 'top') == 'top' else 0.42))
         txt = t['text'].upper().replace('\n', '\\N')
         pop = '{\\fscx70\\fscy70\\t(0,180,\\fscx100\\fscy100)\\fad(120,200)}'
@@ -240,7 +269,7 @@ def srt(words, path, max_chars=42):
 
 
 # ------------------------------------------------------------------ assemble
-def render(spec):
+def render(spec, *, progress=None):
     spec = dict(spec)
     if isinstance(spec['words'], str):
         spec['words'] = json.loads(Path(spec['words']).read_text())
@@ -251,7 +280,24 @@ def render(spec):
     fonts = _fonts_dir()
     with tempfile.TemporaryDirectory(prefix='ffr-') as t:
         tmp = Path(t)
-        clips = [shot_clip(s, spec['layout'], tmp, i) for i, s in enumerate(sorted(spec['shots'], key=lambda s: s['start']))]
+        plan = sorted(spec['shots'], key=lambda s: s['start'])
+        def report(phase, done, shot=None, source=None):
+            if progress:
+                try:
+                    progress({'phase': phase, 'done': done, 'total': len(plan), 'shot': shot,
+                              'artwork_key': Path(source).stem if source else None})
+                except OSError:
+                    pass  # progress output must not abort a healthy render
+        clips = []
+        for i, s in enumerate(plan):
+            report('shots', i, i + 1, s.get('src'))
+            label = spec['layout'] == 'long' and any(
+                title.get('kind') == 'label' and title['start'] < s['end'] and s['start'] < title['end']
+                for title in spec.get('titles', []))
+            clips.append(shot_clip({**s, 'title_band': True, 'safe_frame': True} if label else s,
+                                   spec['layout'], tmp, i))
+            report('shots', i + 1, i + 1, s.get('src'))
+        report('joining', len(plan))
         (tmp / 'list.txt').write_text(''.join(ff_list_line(c) for c in clips))
         run(['ffmpeg', '-nostdin', '-v', 'error', '-y', '-f', 'concat', '-safe', '0', '-i', str(tmp / 'list.txt'),
              '-c', 'copy', str(tmp / 'video.mp4')])
@@ -262,6 +308,7 @@ def render(spec):
         # 1) the soundtrack on its own (small): music bed ducked under the narration, loudness -14 LUFS.
         #    Mixing audio and burning the video in ONE ffmpeg run made ffmpeg hold every decoded HD frame while the
         #    audio graph caught up - 21.5 GB on an 8-minute video (2 Dec 2026, killed by the OOM killer).
+        report('soundtrack', len(plan))
         audio = tmp / 'soundtrack.wav'
         afc = (f"aevalsrc='{pad}':s=48000:d={total:.3f},lowpass=f=900,volume={vol:.4f},afade=t=in:d=2,"
                f"afade=t=out:st={max(0, total - 2):.3f}:d=2[mus];"
@@ -271,10 +318,12 @@ def render(spec):
         run(['ffmpeg', '-nostdin', '-v', 'error', '-y', '-i', str(spec['narration']), '-filter_complex', afc,
              '-map', '[a]', '-t', f'{total:.3f}', '-ar', '48000', '-c:a', 'pcm_s16le', str(audio)])
         # 2) the picture: titles and captions burned in, streamed frame by frame, the finished soundtrack muxed in
+        report('muxing', len(plan))
         run(['ffmpeg', '-nostdin', '-v', 'error', '-y', '-i', str(tmp / 'video.mp4'), '-i', str(audio),
              '-vf', f"ass='{ff_filter_path(tmp / 'subs.ass')}':fontsdir='{ff_filter_path(fonts)}',format=yuv420p", '-map', '0:v', '-map', '1:a',
              '-t', f'{total:.3f}', '-c:v', 'libx264', '-preset', 'medium', '-crf', '19', '-pix_fmt', 'yuv420p',
              '-threads', '4', '-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart', str(out)])
+        report('complete', len(plan))
     return out
 
 

@@ -115,14 +115,22 @@ def upload_file(folder: Path) -> Path:
     return Path(str(up.get('file') or folder / 'video.mp4'))
 
 
+def _package(up: dict) -> str:
+    data = {'upload': up}
+    if up.get('thumbnail') and up.get('format') != 'short':
+        data['thumbnail_sha256'] = _sha256(Path(up['thumbnail']))
+    return hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()
+
+
 def binding(folder: Path, platform: str) -> dict:
     """Everything an approval is bound to. Raises ValueError when there is no rendered video."""
     _platform(platform)
-    up, video = _read(folder / 'upload.json'), upload_file(folder)
+    up = _read(folder / 'upload.json')
+    video = Path(str(up.get('file') or folder / 'video.mp4'))
     if not video.is_file():
         raise ValueError('this video has not been rendered yet')
     return {'platform': platform, 'video_sha256': _sha256(video), 'title': str(up.get('title') or ''),
-            'text': posted_text(platform, up), 'account': destination(platform)}
+            'text': posted_text(platform, up), 'account': destination(platform), 'package_sha256': _package(up)}
 
 
 # ---------------------------------------------------------------- owner decisions
@@ -187,11 +195,13 @@ def approval_problem(folder: Path, platform: str) -> str | None:
         return f'{WAITING} of this exact video on {LABELS[platform]}'
     try:
         now = binding(folder, platform)
-    except ValueError as exc:
+    except (OSError, ValueError) as exc:
         return str(exc)
     changed = [label for name, label in (('video_sha256', 'the video'), ('title', 'the title'), ('text', 'the posted text'),
                                         ('platform', 'the platform'), ('account', 'the destination account'))
                if rec.get(name) != now[name]]
+    if not changed and rec.get('package_sha256') != now['package_sha256']:
+        changed.append('the upload package')
     if changed:
         return f'{WAITING} again: {", ".join(changed)} changed since you approved it'
     return None
@@ -199,6 +209,44 @@ def approval_problem(folder: Path, platform: str) -> str | None:
 
 def approved(folder: Path, platform: str) -> bool:
     return approval_problem(folder, platform) is None
+
+
+def create_only_reason(folder: Path) -> str | None:
+    """Resolve current order intent for a main video, chapter Short, or copy."""
+    jobs = folder.parent / 'jobs'
+    order = jobs / f'{folder.name}.json'
+    state = _read(folder / 'state.json')
+    source = state.get('src')
+    def check(path, required=False):
+        seen = set()
+        while True:
+            path = path.resolve()
+            job = _read(path)
+            if path in seen or (not job and (required or path.exists())):
+                return 'posting intent cannot be verified from the order'
+            seen.add(path)
+            if job.get('post') is False:
+                return 'create only: this order stays here for download'
+            parent = job.get('parent')
+            if parent is None:
+                return None
+            if not isinstance(parent, str) or Path(parent).name != parent or parent in {'.', '..', ''}:
+                return 'posting intent cannot be verified from the parent order'
+            path, required = path.with_name(f'{parent}.json'), True
+    return check(order, bool(state.get('extra'))) or (check(Path(source), True) if source else None)
+
+
+def _policy(cfg, folder: Path, platform: str) -> str | None:
+    if (rec := stopped(cfg)) is not None:
+        return _stop_reason(rec)
+    if (why := rejected(folder, platform)) or (why := create_only_reason(folder)):
+        return why
+    active = Path(cfg.root) / 'onboarding' / 'active.json'
+    if active.exists() and not _read(active).get('key'):
+        return 'the current launch plan cannot be verified'
+    if not cfg.on('publish' if platform == 'youtube' else 'tiktok_post'):
+        return f'{LABELS[platform]} posting is paused or the current plan is not launched'
+    return None
 
 
 # ---------------------------------------------------------------- the checks
@@ -265,9 +313,9 @@ def require(folder: Path, platform: str, cfg=None, stages=frozenset()) -> None:
     export); return - after writing the release ticket - when it may go out. Without cfg only the checks run."""
     from sections.engine.context import Hold
     from studio.resources import Wait
-    if cfg is not None and (rec := stopped(cfg)) is not None:
-        raise Wait(_stop_reason(rec))
-    if (why := rejected(folder, platform)):
+    if cfg is not None and (why := _policy(cfg, folder, platform)):
+        raise Wait(why)
+    if (why := rejected(folder, platform)) or (why := create_only_reason(folder)):
         raise Wait(why)
     try:
         found = problems(folder, platform, stages)
@@ -282,13 +330,16 @@ def require(folder: Path, platform: str, cfg=None, stages=frozenset()) -> None:
         if platforms.load(cfg)[platform]['approve'] != 'auto' and (why := approval_problem(folder, platform)):
             raise Wait(f'{why} - it passed every check (dashboard: Approve, or python -m studio release '
                        f'{folder.name} --approve)')
+    if cfg is None:
+        return                       # checks without live policy never mint a ticket
     tickets = _read(folder / TICKET)
     tickets[platform] = {**binding(folder, platform), 'at': _now(),
-                         'stop_file': str(stop_file(cfg)) if cfg is not None else ''}
+                         'config_path': str(cfg.path), 'config_base': str(cfg.base), 'root': str(cfg.root), 'stages': sorted(stages),
+                         'approved': approval_problem(folder, platform) is None}
     _write(folder / TICKET, tickets)
 
 
-def guard(folder: Path, platform: str) -> None:
+def guard(folder: Path, platform: str) -> dict:
     """For the code that talks to the platform: raise Refused unless the release check passed for exactly this
     release within the last hour, publishing is not stopped and the owner has not rejected it."""
     folder = Path(folder)
@@ -296,20 +347,58 @@ def guard(folder: Path, platform: str) -> None:
     if not isinstance(ticket, dict):
         raise Refused(f'release guard refused: no release check passed for this video on {LABELS.get(platform, platform)} '
                       '- post it through the factory (python -m studio), not by hand')
-    if ticket.get('stop_file') and Path(ticket['stop_file']).exists():
-        raise Refused('release guard refused: ' + _stop_reason(_read(Path(ticket['stop_file']))))
-    if (why := rejected(folder, platform)):
-        raise Refused('release guard refused: ' + why)
     try:
         at = dt.datetime.fromisoformat(str(ticket.get('at')))
     except ValueError:
         at = dt.datetime.min
-    if dt.datetime.now() - at > dt.timedelta(minutes=TICKET_MINUTES):
+    if at.tzinfo is not None or not dt.timedelta() <= dt.datetime.now() - at <= dt.timedelta(minutes=TICKET_MINUTES):
         raise Refused('release guard refused: the release check is older than an hour - run it again')
     try:
         now = binding(folder, platform)
-    except ValueError as exc:
+    except (OSError, ValueError) as exc:
         raise Refused(f'release guard refused: {exc}') from exc
-    changed = [k for k in ('video_sha256', 'title', 'text', 'platform', 'account') if ticket.get(k) != now[k]]
+    changed = [k for k in ('video_sha256', 'title', 'text', 'platform', 'account', 'package_sha256') if ticket.get(k) != now[k]]
     if changed:
-        raise Refused(f'release guard refused: {", ".join(changed)} changed after the release check')
+        raise Refused(f'release guard refused: {", ".join(changed[:1])} changed after the release check')
+
+    from studio import config, platforms
+    try:
+        if not all(ticket.get(k) for k in ('config_path', 'config_base', 'root')):
+            raise ValueError('old release check - run it again')
+        cfg = config.load(ticket['config_path'], base=ticket['config_base'])
+        if str(cfg.root) != ticket['root']:
+            raise ValueError('the factory data location changed')
+        why = _policy(cfg, folder, platform)
+        if not why and (ticket.get('approved') or platforms.load(cfg)[platform]['approve'] != 'auto'):
+            why = approval_problem(folder, platform)
+    except (OSError, ValueError, TypeError, AttributeError) as exc:
+        raise Refused(f'release guard refused: cannot verify current posting policy ({exc})') from exc
+    if why:
+        raise Refused(f'release guard refused: {why}')
+    return ticket
+
+
+def guard_prepared(spec_path, platform: str, spec: dict, *, account: str | None = None, final: bool = False) -> None:
+    """Check current owner policy and the package that this uploader actually prepared."""
+    path = Path(spec_path)
+    ticket = _read(path.parent / TICKET).get(platform)
+    if final and isinstance(ticket, dict):
+        try:
+            found = problems(path.parent, platform, ticket.get('stages') or [])
+        except (OSError, ValueError, subprocess.SubprocessError) as exc:
+            raise Refused(f'release guard refused: cannot recheck the release evidence ({exc})') from exc
+        if found:
+            raise Refused('release guard refused: ' + '; '.join(found)[:900])
+    # Read current mutable policy after the slower evidence check.
+    verified_ticket = guard(path.parent, platform)
+    if ticket != verified_ticket:
+        raise Refused('release guard refused: the release ticket changed during the check')
+    ticket = verified_ticket
+    try:
+        digest = _package(spec)
+    except (OSError, ValueError) as exc:
+        raise Refused(f'release guard refused: the prepared upload package cannot be measured ({exc})') from exc
+    if path.name != 'upload.json' or digest != ticket.get('package_sha256'):
+        raise Refused('release guard refused: the prepared upload package changed')
+    if account is not None and (not account or account != ticket.get('account')):
+        raise Refused('release guard refused: the prepared destination is not the checked account')

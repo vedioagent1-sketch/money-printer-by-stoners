@@ -20,14 +20,19 @@
 
 Two long videos a week in the style of channels like *Rover Explains* and *Born in Lore* - one subject's whole story
 told in chapters - and every chapter cut into its own vertical Short. About **150 original illustrations** per video,
-a new picture every ~3 seconds, a moving 2.5D camera, a natural narrator, subtitles as a file for the long video and
-word-by-word captions for the Shorts.
+a new setup about every three seconds, selected character-action clips when enabled, and a natural narrator.
+Long videos use chapter cards and occasional factual labels. Shorts use a vertical layout and word-by-word captions,
+and each Short gets its own creative review.
 
 <p align="center"><img src="docs/images/pipeline.svg" alt="How one video is made: topic, research, script, pictures, motion, voice, render, review, Shorts, YouTube" width="100%"></p>
 
-## Set up in minutes
+## Factory Floor
 
-<p align="center"><img src="docs/images/setup-walkthrough.gif" alt="The setup steps on the My channel page" width="88%"></p>
+<p align="center"><img src="docs/images/factory-floor.png" alt="Factory Floor with saved artwork, a scene folder, and render progress reported by the worker" width="100%"></p>
+
+**Live work → Factory Floor** shows saved pictures and the active render. Progress appears when the worker reports it.
+
+## Set up in minutes
 
 ```bash
 git clone https://github.com/<you>/money-printer-by-stoners.git
@@ -52,8 +57,6 @@ when, a first video you watch, go live. The full walkthrough is in **[docs/GUIDE
 | **A real quality gate** | Each video is measured (cuts, new-picture rate, frozen shots) and reviewed; under 80/100 it is held and shows you why. |
 | **Stop anything** | Stop the running step, remake a video from the script, or stop all publishing with one red button. |
 | **Your accounts, your machine** | Claude or Codex writes, your ChatGPT draws, BrowserOS posts. No paid APIs, no passwords stored. |
-
-<p align="center"><img src="docs/images/setup-6-first-video.png" alt="A video being made: status, progress and every production step" width="88%"></p>
 
 ## What you need
 

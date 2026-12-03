@@ -17,11 +17,14 @@ import json
 import re
 import shutil
 import subprocess
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict
 from pathlib import Path
+from threading import Lock
 from typing import Any
 
 from sections.engine.context import Ctx, Hold
+from studio import comic_pilot
 from studio.limits import LimitError
 from studio.resources import Wait
 from studio.state import now_iso, read_json, write_json
@@ -30,13 +33,16 @@ FACTORY = Path(__file__).resolve().parents[3]
 COMIC_LIB = FACTORY / 'work' / 'comic' / 'lib'
 STYLE_REFS = FACTORY / 'work' / 'comic' / 'template' / 'art' / 'refs'
 PROFILE = 'comic_story_v1'
+FORMAT_REVIEW_VERSION = 1
 OWN_WORK = ('Original artwork made for this channel: an AI-generated illustration (ChatGPT image generation) from the '
             "channel's own prompt and character sheet; own work, no third-party image used")
-STYLE = ("STYLE: cinematic comic illustration exactly like the attached STYLE images (clean dark ink outlines, cel "
-         "shading with soft painted texture, muted palette, motivated single key light). Use them for STYLE ONLY - do "
-         "not draw the people shown in them. Landscape 3:2 (1536x1024), full frame, no borders, no panels, no text, no "
-         "lettering, no logos. Keep the main characters inside the middle 60 % of the width. Original character "
-         "designs only: no likeness of any existing comic, film or game character, no costumes or logos. No gore.")
+STYLE_FROM_TEXT = ("STYLE: cinematic comic illustration with clean dark ink outlines, cel shading with soft "
+                   "painted texture, muted palette and a motivated single key light. Landscape 3:2 (1536x1024), "
+                   "full frame, no borders, no panels, no text, no lettering, no logos. Keep the main characters "
+                   "inside the middle 60 % of the width. Original character designs only: no likeness of any "
+                   "existing comic, film or game character, no costumes or logos. No gore.")
+STYLE = ("Use the attached STYLE images for visual style ONLY; do not draw the people shown in them. "
+         + STYLE_FROM_TEXT)
 
 
 def _lib():
@@ -56,7 +62,8 @@ def _budget(ctx: Ctx) -> dict[str, int]:
     """The owner's budget per comic video: Platform settings > YouTube (pictures, animation clips)."""
     from studio import platforms
     yt = platforms.load(ctx.cfg)['youtube']
-    return {'images': int(yt.get('comic_images') or 0), 'clips': int(yt.get('comic_clips') or 0)}
+    return {'images': int(yt.get('comic_images') or 0), 'clips': int(yt.get('comic_clips') or 0),
+            'picture_concurrency': yt['comic_picture_concurrency']}
 
 
 def _status(ctx: Ctx, note: str) -> None:
@@ -135,7 +142,9 @@ def _set_aside_old_art(folder: Path) -> None:
     """A new script has a new picture plan under the same keys (A1, A2...): pictures, clips and cut-outs drawn for
     the old plan move to art/old-<time>/ so they are never reused under a new prompt."""
     stamp = dt.datetime.now().strftime('%Y%m%d-%H%M%S')
-    for sub in ('art/inbox', 'art/refs', 'art/layers', 'animation-test/mp4', 'art/redraw.json'):
+    for sub in ('art/inbox', 'art/refs', 'art/layers', 'art/raw', 'art_receipts.json',
+                'animation-test', 'art/redraw.json', comic_pilot.REPORT, comic_pilot.VIDEO,
+                'reports/opening_creative_review.json'):
         src = folder / sub
         if src.exists() and (src.is_file() or any(src.iterdir())):
             dst = folder / 'art' / f'old-{stamp}' / sub.replace('/', '_')
@@ -143,7 +152,7 @@ def _set_aside_old_art(folder: Path) -> None:
             shutil.move(str(src), str(dst))
 
 
-def _script_problems(d: Any, facts_n: int, max_art: int) -> list[str]:
+def _script_problems(d: Any, facts_n: int, max_art: int, *, require_cues: bool = False, opening: bool = False) -> list[str]:
     if not isinstance(d, dict):
         return ['answer must be a JSON object']
     out = []
@@ -168,12 +177,26 @@ def _script_problems(d: Any, facts_n: int, max_art: int) -> list[str]:
             if not str(c.get(k) or '').strip():
                 out.append(f'chapter {i + 1}: "{k}" required')
         art = c.get('art') or []
-        if not 2 <= len(art) <= max(6, max_art // 8):
-            out.append(f'chapter {i + 1}: 2-{max(6, max_art // 8)} art keys')
+        low = 7 if opening and i == 0 else 2
+        high = max(8 if opening and i == 0 else 6, max_art // 8)
+        if not low <= len(art) <= high:
+            out.append(f'chapter {i + 1}: {low}-{high} art keys')
         for a in art:
             if a not in scenes:
                 out.append(f'chapter {i + 1}: art key {a} has no scene in art_plan.scenes')
             keys.append(a)
+        if require_cues or 'cues' in c:
+            _lib()
+            from longform import cue_indices
+            try:
+                cue_indices(c)
+            except (ValueError, TypeError, KeyError) as exc:
+                out.append(f'chapter {i + 1}: {exc}')
+        labels = c.get('long_labels', {})
+        if (not isinstance(labels, dict) or len(labels) > 2 or not set(labels) <= set(art)
+                or any(not isinstance(label, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 .,#&'’–-]{0,31}", label)
+                       for label in labels.values())):
+            out.append(f'chapter {i + 1}: long_labels must be up to two short factual labels keyed to artwork')
         for co in c.get('callouts') or []:
             if str(co.get('word', '')).lower().strip('.,!?') not in str(c.get('text', '')).lower():
                 out.append(f'chapter {i + 1}: callout word "{co.get("word")}" is not in the text')
@@ -198,10 +221,31 @@ def script(ctx: Ctx) -> str:
     b = _budget(ctx)
     if b['images'] < 8:
         raise Wait('set the picture budget in Platform settings > YouTube (at least 8 pictures per comic video) - production waits')
+    if b['clips'] and (b['images'] < 22 or b['clips'] < 2):
+        raise Wait('animation-enabled jobs need at least 22 pictures and two clips for opening screening; check Platform settings')
     max_art = b['images'] - 1                                  # one picture is the character sheet
     per_ch = max(3, min(14, max_art // 11))                    # ~11 chapters
     _status(ctx, f'writing the new script and planning {max_art} pictures')
     facts = '\n'.join(f"- {f['text']}" for f in ev['facts'])
+    animation_plan = (
+        f"Pick up to {b['clips']} decisive character-action beats across the video. Put their art keys and "
+        "specific movement in the chapter action objects. Describe anticipation, visible body movement, and the "
+        "result in the first 2–3 seconds. Keep the camera fixed and the whole head inside the frame. "
+        "Do not spend a clip on camera motion, floating particles, or a static pose."
+        if b['clips'] else "Leave the action objects empty; use the local pose sequence for movement."
+    )
+    pilot_plan = (
+        "The opening begins with a connected sequence of character action, not a montage of stills. In the first "
+        "chapter, plan seven to eight visually distinct setups in the first 20–30 seconds (approximately 55–80 "
+        "spoken words). Put a concrete whole-body action in the first five seconds, an action/reaction around "
+        "10 seconds, and the consequence as another visible character action in the final third. Use distinct art "
+        "keys and exact cues. Brief at least two clip-worthy actions (three if the budget permits); each has "
+        "a visible start, movement and result with at least one named cast member visible in the scene. Give each at least "
+        "two seconds in the timeline and plan every setup to last at most 3.7 seconds. End a complete "
+        "sentence between 20 and 30 seconds. In these beats, keep the frame locked and show the movement; "
+        "light shifts, moving camera, mouths alone and particles are not character motion."
+        if b['clips'] else ""
+    )
     prompt = f'''Write an illustrated YouTube video about {ev['subject']} in the style of the channels Rover Explains
 ("The ENTIRE History of ...") and Born in Lore: one subject's whole story, told in 8-12 chapters, fast and vivid,
 spoken narration. Every chapter must work on its own as a 45-60 second YouTube Short: its first sentence is a hook,
@@ -216,10 +260,21 @@ Return JSON:
  "chapters": [{{"id": "c1", "title": "chapter title", "hook": "the Short's title, <= 60 chars",
    "ref": "comic/work and year", "creators": "{ev['creators']}", "owner": "{ev['owner']}",
    "text": "110-170 words of narration, first sentence = the hook line",
-   "art": ["A1", "A2", "A3"], "callouts": [{{"word": "a word from the text", "text": "SLAM WORD", "color": "#E3342F"}}],
-   "action": {{}}}}],
+   "art": ["A1", "A2", "A3"], "cues": {{"A1": "exact phrase in text", "A2": "next exact phrase", "A3": "next exact phrase"}}, "callouts": [{{"word": "a word from the text", "text": "SLAM WORD", "color": "#E3342F"}}],
+   "action": {{}}, "long_labels": {{"A2": "APRIL 1962"}}}}],
  "art_plan": {{"cast": [{{"name": "REED", "look": "age, hair, face, build, clothes - an ORIGINAL design, no costume"}}],
    "scenes": {{"A1": {{"prompt": "what the picture shows, who is where, mood, light", "characters": ["REED"]}}}}}}}}
+{animation_plan}
+{pilot_plan}
+Long-video graphics: allow up to two concise verified labels per chapter for dates, people, places or issue numbers.
+Place them only on the shot where the fact matters; never use them for narration subtitles.
+Shorts use their own opening hooks and word-by-word captions. Follow the Hulk and Yinsen examples: immediate visual
+stakes, clear faces and hands in a vertical frame, and actions with a visible consequence.
+Give action shots visibly different starting and ending states. Start a reveal with the thing still hidden.
+Use original in-world props, documentary details and visual consequences rather than blank cards or generic backgrounds.
+Never name a recognizable outfit or exact faceplate in a visual brief. Keep the story's names in the narration and use
+independently designed figures or documentary objects for the art.
+For every art key, provide a cue of 2–12 exact consecutive words from that chapter’s narration, unique in that chapter. Cues must follow art order and be separated enough for a shot. The picture must show the action or subject in that phrase, not a later event.
 Picture rules: at most {max_art} different pictures in total; about {per_ch} per chapter (a NEW picture for every
 sentence or half sentence - the reference channels show a new set-up every ~3 s). Vary them like a film: wide
 establishing shot, two-shot, close-up of a face reacting, a hand or object detail, a shot from behind; the same moment
@@ -230,9 +285,20 @@ scene
 names ONLY the cast members visible in it; never show a character or object where the story says it is not;
 describe violence without showing harm to a person. Original character designs only - no costumes or likenesses
 of existing characters.''' + (f'\n\nThe last attempt failed: {ctx.last_error[:600]}' if ctx.last_error else '')
-    d = _ask(prompt, lambda x: _script_problems(x, len(ev['facts']), max_art), model=ai.SONNET, effort='medium',
+    d = _ask(prompt, lambda x: _script_problems(x, len(ev['facts']), max_art, require_cues=True, opening=bool(b['clips'])), model=ai.SONNET, effort='medium',
              timeout=55 * 60)
     plan = d.pop('art_plan')
+    d['format_review_version'] = FORMAT_REVIEW_VERSION
+    for chapter in d['chapters']:
+        chapter.pop('measured_cues', None)
+        chapter.pop('max_shot_seconds', None)
+        chapter.pop('min_opening_shots', None)
+        chapter['preserve_action_end'] = True
+    if b['clips']:
+        d['comic_pilot_version'] = comic_pilot.VERSION
+        d['chapters'][0].update(measured_cues=True, max_shot_seconds=3.7, min_opening_shots=7)
+    else:
+        d.pop('comic_pilot_version', None)  # a generated response cannot enable an unapproved clip mode
     _set_aside_old_art(ctx.dir)
     write_json(ctx.dir / 'script.json', d)
     write_json(ctx.dir / 'art_plan.json', plan)
@@ -276,63 +342,128 @@ def _ref_for(names: list[str], strips: dict[str, Path], out_dir: Path, key: str)
     return path
 
 
-def art(ctx: Ctx) -> str:
+def art(ctx: Ctx, *, opening_budget=None) -> str:
     """Every planned picture via the owner's ChatGPT (BrowserOS), within the owner's budget. A refused or failed picture
     is reported; the chapter reuses its other pictures. Pictures already drawn are kept (a retry continues)."""
     _lib()
     import chatgpt_image as cg
     plan = read_json(ctx.dir / 'art_plan.json')
     sc = read_json(ctx.dir / 'script.json')
-    budget = _budget(ctx)['images']
+    limits = opening_budget if opening_budget is not None else _budget(ctx)
+    budget = limits['images']
+    concurrency = 1 if opening_budget is not None else limits.get('picture_concurrency', 4)
+    receipt_lock = Lock()
     inbox, refs_dir = ctx.dir / 'art' / 'inbox', ctx.dir / 'art' / 'refs'
     for d in (inbox, refs_dir, ctx.dir / 'art' / 'raw'):
         d.mkdir(parents=True, exist_ok=True)
-    styles = sorted(STYLE_REFS.glob('style-*.png'))
+    styles = sorted(p for p in STYLE_REFS.glob('style-*.png') if p.is_file())
+    style_prompt = STYLE if styles else STYLE_FROM_TEXT
     receipts = read_json(ctx.dir / 'art_receipts.json') or {'pictures': {}}
 
-    def used():
-        return sum(1 for f in (ctx.dir / 'art' / 'raw').glob('*.json')
-                   if (read_json(f) or {}).get('sent', True) is not False)
+    charged = sum(1 for f in (ctx.dir / 'art' / 'raw').glob('*.json')
+                  if (read_json(f) or {}).get('sent', True) is not False)
+
+    def picture_progress(message):
+        with receipt_lock:
+            _status(ctx, message)
 
     def one(key, text, refs):
+        nonlocal charged
         if (inbox / f'{key}.png').is_file():
             return True
-        if used() >= budget:
-            receipts['pictures'][key] = {'ok': False, 'why': f'picture budget used ({budget})'}
-            return False
         try:
-            rec = cg.draw(ctx.dir, key, text, refs, ledger=Path(ctx.cfg.studio_dir) / 'comic_calls.jsonl')
+            rec = cg.recover_pending(ctx.dir, key, text)
+            if rec is None:
+                with receipt_lock:
+                    if charged >= budget:
+                        receipts['pictures'][key] = {'ok': False, 'why': f'picture budget used ({budget})'}
+                        return False
+                    charged += 1  # reserve before opening a tab, even if another tab has not written its intent yet
+                rec = cg.draw(ctx.dir, key, text, refs, ledger=Path(ctx.cfg.studio_dir) / 'comic_calls.jsonl',
+                              progress=lambda message: picture_progress(f'{key}: {message}'),
+                              **({'keep_chat': True} if opening_budget is not None else {}))
         except (ConnectionError, OSError) as exc:
             raise Wait(f'BrowserOS is not reachable ({str(exc)[:80]}) - open BrowserOS, signed in to chatgpt.com') from exc
-        receipts['pictures'][key] = {'ok': bool(rec['images']), 'why': rec['error'][:200], 'chat': rec['chat'],
-                                     'refused': rec['refused']}
-        write_json(ctx.dir / 'art_receipts.json', receipts)
-        if rec['limit']:
+        except RuntimeError as exc:
+            if 'BrowserOS' in str(exc):
+                raise Wait('BrowserOS could not check the previous picture; no new request was sent') from exc
+            raise
+        with receipt_lock:
+            receipts['pictures'][key] = {'ok': bool(rec['images']), 'why': rec['error'][:200], 'chat': rec['chat'],
+                                         'refused': bool(rec.get('refused'))}
+            write_json(ctx.dir / 'art_receipts.json', receipts)
+        if rec.get('waiting'):
+            raise Wait(f'Waiting for original picture {key}: {rec["error"] or "no finished image yet"}')
+        if comic_pilot.enabled(sc) and (rec.get('refused') or rec.get('recovery_checks')) and not rec['images']:
+            raise Hold(f'Opening picture {key}: {rec["error"]}')
+        if rec.get('limit'):
             raise LimitError('chatgpt', 'ChatGPT picture limit reached',
                              dt.datetime.now() + dt.timedelta(hours=3))
         return bool(rec['images'])
 
     cast = [c['name'] for c in plan['cast']]
     looks = '\n'.join(f"{c['name']}: {c['look']}" for c in plan['cast'])
-    _status(ctx, 'drawing the character sheet')
-    sheet_text = (f'Create an image. Generate exactly ONE image, landscape 3:2 (1536x1024). Do not ask questions.\n\n{STYLE}\n\n'
+    sheet_text = (f'Create an image. Generate exactly ONE image, landscape 3:2 (1536x1024). Do not ask questions.\n\n{style_prompt}\n\n'
                   f'Create ONE character reference sheet on a plain light-grey background: the characters side by side, '
                   f'LEFT TO RIGHT in exactly this order, each in its own equal-width column, full body front view with a '
                   f'head close-up above: {", ".join(cast)}. No text, no labels.\n{looks}')
-    if not one('sheet', sheet_text, styles):
-        raise Hold('the character sheet could not be drawn: ' + receipts['pictures']['sheet']['why'])
-    strips = _sheet_strips(inbox / 'sheet.png', cast, refs_dir)
-    keys = list(dict.fromkeys(k for c in sc['chapters'] for k in c['art']))
-    for i, key in enumerate(keys):
+    strips = None
+
+    def ensure_sheet():
+        nonlocal strips
+        if strips is None:
+            _status(ctx, 'drawing the character sheet')
+            if not one('sheet', sheet_text, styles):
+                raise Hold('the character sheet could not be drawn: ' + receipts['pictures']['sheet']['why'])
+            strips = _sheet_strips(inbox / 'sheet.png', cast, refs_dir)
+        return strips
+
+    def draw_scene(key):
+        if (inbox / f'{key}.png').is_file():
+            return True
         s = plan['scenes'][key]
-        _status(ctx, f'drawing picture {i + 1} of {len(keys)} ({key})')
-        names = [n for n in s.get('characters') or [] if n in strips]
-        ref = _ref_for(names, strips, refs_dir, key)
+        local_strips = ensure_sheet() if s.get('characters') else {}
+        picture_progress(f'checking artwork request for {key}')
+        names = [n for n in s.get('characters') or [] if n in local_strips]
+        ref = _ref_for(names, local_strips, refs_dir, key)
         cast_line = ('CAST: match the attached CHARACTER REFERENCE exactly (faces, hair, build, clothes). Draw ONLY: '
                      + ', '.join(names) + '.' if names else 'No recurring characters in this picture.')
         text = (f'Create an image. Generate exactly ONE image, landscape 3:2 (1536x1024). Do not ask questions.\n\n'
-                f'{STYLE}\n\n{cast_line}\n\n{s["prompt"]}')
-        one(key, text, styles + ([ref] if ref else []))
+                f'{style_prompt}\n\n{cast_line}\n\n{s["prompt"]}')
+        return one(key, text, styles + ([ref] if ref else []))
+
+    def draw_many(keys, *, required=False):
+        pending = [key for key in keys if not (inbox / f'{key}.png').is_file()]
+        if any(plan['scenes'][key].get('characters') for key in pending):
+            ensure_sheet()  # only one sheet and one set of cropped references, before any concurrent tabs
+        if concurrency == 1:
+            for key in pending:
+                if not draw_scene(key) and required:
+                    return
+            return
+        with ThreadPoolExecutor(max_workers=concurrency) as pool:
+            for start in range(0, len(pending), concurrency):
+                wave = pending[start:start + concurrency]
+                picture_progress(f'checking {len(wave)} picture requests in parallel')
+                futures = [pool.submit(draw_scene, key) for key in wave]
+                # A wait, limit, or refusal drains only this already-started wave.
+                saved = [future.result() for future in futures]
+                if required and not all(saved):
+                    return
+
+    if comic_pilot.enabled(sc):
+        clip_budget = opening_budget['clips'] if opening_budget is not None else _budget(ctx)['clips']
+        comic_pilot.screen(ctx.dir, sc, plan['scenes'], clip_budget=clip_budget, draw=draw_scene, draw_many=lambda keys: draw_many(keys, required=True),
+                           generate=_pilot_generator(ctx, clip_budget), progress=lambda note: _status(ctx, note))
+        if opening_budget is None and sc.get('format_review_version') == FORMAT_REVIEW_VERSION:
+            _review_opening(ctx)
+    if opening_budget is not None:
+        if not comic_pilot.enabled(sc) or not comic_pilot.valid_pass(ctx.dir, sc):
+            raise Hold('No verified opening preview was produced')
+        return comic_pilot.VIDEO
+    ensure_sheet()
+    keys = list(dict.fromkeys(k for c in sc['chapters'] for k in c['art']))
+    draw_many(keys)
     missing = [k for k in keys if not (inbox / f'{k}.png').is_file()]
     for c in sc['chapters']:
         if all(k in missing for k in c['art']):
@@ -345,13 +476,85 @@ def art(ctx: Ctx) -> str:
 
 
 # ------------------------------------------------------------------ animate
+def _comic_actions(sc: dict, keys: list[str]) -> dict[str, str]:
+    """Only safe keys present in that chapter may attach an existing episode illustration."""
+    valid = set(keys)
+    result = {}
+    for chapter in sc['chapters']:
+        actions = chapter.get('action')
+        if not isinstance(actions, dict):
+            continue
+        for key, brief in actions.items():
+            if (isinstance(key, str) and re.fullmatch(r'[A-Za-z0-9_-]{1,32}', key)
+                    and key in valid and key in chapter['art'] and isinstance(brief, str) and brief.strip()):
+                result.setdefault(key, brief.strip()[:500])
+    return result
+
+
+def _pilot_generator(ctx, budget):
+    """Use the normal Codex quota ledger and persistent per-picture attempt debits."""
+    work = ctx.dir / 'animation-test'
+    attempts_path = work / 'factory_attempts.json'
+    provider_unavailable = ''
+
+    def generate(key, action):
+        nonlocal provider_unavailable
+        import codex_animate as ca
+        path = work / 'mp4' / f'{key}.mp4'
+        if path.is_file() and path.resolve().is_relative_to(work.resolve()):
+            return path, ''
+        if provider_unavailable:
+            return None, provider_unavailable
+        attempts = set(read_json(attempts_path) or [])
+        if key in attempts:
+            return None, 'this action already used its recorded attempt and returned no clip'
+        if len(attempts) >= budget:
+            return None, 'the authorized job clip budget was used'
+        attempts.add(key)
+        write_json(attempts_path, sorted(attempts))
+        try:
+            rec = ca.animate(ctx.dir, key, action, 'hold', landscape=True,
+                             ledger=Path(ctx.cfg.studio_dir) / 'comic_calls.jsonl')
+        except (OSError, subprocess.SubprocessError):
+            provider_unavailable = 'Codex or clip conversion is unavailable'
+            return None, provider_unavailable
+        if rec.get('limit'):
+            provider_unavailable = 'Codex usage limit reached'
+            return None, provider_unavailable
+        if not rec.get('files') or not path.is_file():
+            provider_unavailable = 'Codex returned no finished clip'
+            return None, provider_unavailable
+        return path, ''
+
+    return generate
+
+
+def _clip_usable(path: Path) -> bool:
+    """Require a decoded, changing clip (motion QA and editorial review remain separate)."""
+    if not path.is_file():
+        return False
+    try:
+        p = subprocess.run(['ffmpeg', '-nostdin', '-v', 'error', '-threads', '1', '-i', str(path),
+                            '-an', '-t', '2.6', '-vf', 'fps=5,scale=96:54,format=gray',
+                            '-threads', '1', '-f', 'rawvideo', '-'],
+                           capture_output=True, timeout=22, check=True)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    n = 96 * 54
+    frames = [p.stdout[i:i + n] for i in range(0, len(p.stdout), n) if len(p.stdout[i:i+n]) == n]
+    if len(frames) < 9:
+        return False
+    baseline = frames[0]
+    return any(sum(abs(a - b) >= 11 for a, b in zip(baseline, frame)) > n * .022 for frame in frames[2:])
+
+
 def animate(ctx: Ctx) -> str:
-    """Motion for the pictures, made locally: the renderer's 2.5D camera (figure and room on separate layers) and the
-    script's pose sequences (the same moment drawn 2-3 times as the action happens). No Codex, no clip budget
-    (owner, 3 Dec 2026: never Codex for pictures or clips; ChatGPT's own GIFs are too small for HD - tested)."""
+    """Prepare local depth for every picture; optionally animate selected action beats via Codex."""
     _lib()
     import motion25d
     sc = read_json(ctx.dir / 'script.json')
+    if not comic_pilot.valid_pass(ctx.dir, sc):
+        raise Hold('Opening pilot proof is missing or stale; rerun art before preparing the full video')
     keys = list(dict.fromkeys(k for c in sc['chapters'] for k in c['art']
                               if (ctx.dir / 'art' / 'inbox' / f'{k}.png').is_file()))
     layered = 0
@@ -359,9 +562,64 @@ def animate(ctx: Ctx) -> str:
         _status(ctx, f'preparing depth layers {i + 1} of {len(keys)} ({key})')
         _, fg, _, _ = motion25d.layers(ctx.dir / 'art' / 'inbox' / f'{key}.png', ctx.dir / 'art' / 'layers')
         layered += fg is not None
-    write_json(ctx.dir / 'animation.json', {'clips': [], 'local_motion': keys, 'layered': layered,
-                                            'method': '2.5D camera + pose sequences (no Codex)', 'at': now_iso()})
-    return f'{len(keys)} pictures ready for motion ({layered} with a separate figure layer)'
+    budget = max(0, min(20, _budget(ctx)['clips'])) if ctx.cfg is not None else 0
+    clips, rejected = [], {}
+    pilot_report = (read_json(ctx.dir / comic_pilot.REPORT) or {}) if comic_pilot.enabled(sc) else {}
+    approved = pilot_report.get('approved_action_keys') or []
+    if approved:
+        if budget < len(approved):
+            raise Hold('The current clip budget is smaller than the approved opening pilot; restore that budget before rendering')
+        clips.extend(approved)
+    if budget:
+        import codex_animate as ca
+        work = ctx.dir / 'animation-test'
+        actions = _comic_actions(sc, keys)
+        # A persistent debit before a paid-in-quota call prevents retrying a stopped worker past the cap.
+        attempts_path = work / 'factory_attempts.json'
+        attempts = set(read_json(attempts_path) or [])
+        pilot_rejected = {key for key, rec in (pilot_report.get('motion') or {}).items() if not rec.get('accepted')}
+        for key, action in actions.items():
+            if key in clips:
+                continue
+            if key in pilot_rejected:
+                rejected[key] = 'failed the opening pilot motion gate'
+                continue
+            path = work / 'mp4' / f'{key}.mp4'
+            if _clip_usable(path):
+                if len(clips) < budget:
+                    clips.append(key)
+                continue
+            if key in attempts:
+                rejected[key] = 'previous attempt did not produce a usable clip'
+                continue
+            if len(attempts) >= budget or len(clips) >= budget:
+                break
+            _status(ctx, f'animating action {key} with Codex ({len(attempts) + 1}/{budget})')
+            work.mkdir(parents=True, exist_ok=True)
+            attempts.add(key)
+            write_json(attempts_path, sorted(attempts))
+            try:
+                rec = ca.animate(ctx.dir, key, action, 'hold', landscape=True,
+                                 ledger=Path(ctx.cfg.studio_dir) / 'comic_calls.jsonl')
+            except (OSError, subprocess.SubprocessError):
+                rejected[key] = 'Codex or clip conversion failed'
+                break
+            if rec.get('limit'):
+                rejected[key] = 'Codex usage limit; remaining pictures use local motion'
+                break
+            if rec.get('files') and _clip_usable(path):
+                clips.append(key)
+            else:
+                rejected[key] = 'no usable moving clip returned'
+                if not rec.get('files'):
+                    break  # fail soft without burning successive requests when the provider is unavailable
+    write_json(ctx.dir / 'animation.json', {'clips': clips, 'local_motion': [k for k in keys if k not in clips],
+                                            'layered': layered, 'budget': budget, 'rejected': rejected,
+                                            'method': ('Codex action clips + local 2.5D' if clips
+                                                       else '2.5D camera + pose sequences (no Codex)'),
+                                            'at': now_iso()})
+    return (f'{len(clips)} accepted Codex action clips; ' if budget else '') + (
+        f'{len(keys)} pictures ready for motion ({layered} with a separate figure layer)')
 
 
 # ------------------------------------------------------------------ voice
@@ -369,8 +627,12 @@ def voice(ctx: Ctx) -> str:
     _lib()
     import longform
     _status(ctx, 'recording the narration')
-    longform.narrate(ctx.dir)
     sc = longform.load(ctx.dir)
+    reuse = comic_pilot.copy_voice(ctx.dir, sc)
+    if reuse:
+        longform.narrate(ctx.dir, skip_chapters=reuse)
+    else:
+        longform.narrate(ctx.dir)
     parts = [ctx.dir / 'narration' / c['id'] / 'narration.wav' for c in sc['chapters']]
     lst = ctx.dir / 'narration' / 'parts.txt'
     import ffrender
@@ -481,10 +743,29 @@ def _tidy_chats(ctx: Ctx) -> None:
 def render(ctx: Ctx) -> str:
     _lib()
     import longform
+    current_script = longform.load(ctx.dir)
+    if not comic_pilot.valid_pass(ctx.dir, current_script):
+        raise Hold('Opening pilot proof is missing or stale; rerun art before any full production render')
+    if comic_pilot.enabled(current_script):
+        pilot_report = read_json(ctx.dir / comic_pilot.REPORT) or {}
+        approved = set(pilot_report.get('approved_action_keys') or [])
+        assembly = set((read_json(ctx.dir / 'animation.json') or {}).get('clips') or [])
+        if len(approved) < 2 or not approved <= assembly:
+            raise Hold('The full video has not inherited all approved opening action clips; rerun animate')
+        if not comic_pilot.voice_matches(ctx.dir, current_script):
+            raise Hold('The full video has not inherited the exact approved opening narration; rerun voice')
     _status(ctx, 'clearing this video\'s ChatGPT chats')
     _tidy_chats(ctx)
-    _status(ctx, 'rendering the long video and its Shorts')
-    longform.render(ctx.dir)
+    _status(ctx, 'rendering the long video only; Shorts wait for creative review')
+    stage = (read_json(ctx.dir / 'state.json') or {}).get('stages', {}).get('render', {})
+    def report(event):
+        write_json(ctx.dir / 'reports' / 'render_progress.json',
+                   {**event, 'started': stage.get('started'), 'at': now_iso()})
+    try:
+        report({'phase': 'start'})
+    except OSError:
+        pass
+    longform.render(ctx.dir, include_shorts=False, progress=report)
     r = ctx.dir / 'renders'
     shutil.copy2(r / 'long.mp4', ctx.dir / 'video.mp4')
     shutil.copy2(r / 'long.en.srt', ctx.dir / 'subtitles.srt')
@@ -502,7 +783,7 @@ def render(ctx: Ctx) -> str:
                                          'subtitles': str(ctx.dir / 'subtitles.srt'), 'ready': qc['pass']})
     if not qc['pass']:
         raise Hold('technical QC: ' + '; '.join(qc['fail_reasons']))
-    return f"{qc['duration'] / 60:.1f} min, {qc['integrated_lufs']} LUFS, {len(shots['chapters'])} Shorts rendered"
+    return f"{qc['duration'] / 60:.1f} min, {qc['integrated_lufs']} LUFS, {len(shots['chapters'])} Shorts deferred"
 
 
 # ------------------------------------------------------------------ review
@@ -514,11 +795,50 @@ def _frames(video: Path, out: Path, every: float, max_n: int = 36) -> list[Path]
     for i in range(n):
         t = (i + 0.5) * dur / n
         f = out / f'f{i:03d}.jpg'
+        f.unlink(missing_ok=True)
         subprocess.run(['ffmpeg', '-nostdin', '-v', 'error', '-y', '-ss', f'{t:.2f}', '-i', str(video), '-frames:v', '1',
                         '-vf', 'scale=480:-1', str(f)], check=False)
         if f.is_file():
             files.append(f)
     return files
+
+
+def _review_opening(ctx):
+    """Hold bulk art unless the exact screened long-format opening passes a creative review."""
+    from studio.pro import ai
+
+    video = ctx.dir / comic_pilot.VIDEO
+    digest = _sha(video)
+    report = ctx.dir / 'reports' / 'opening_creative_review.json'
+    result = read_json(report) or {}
+    if result.get('video_sha256') != digest:
+        _status(ctx, 'checking the opening story and action before bulk artwork')
+        frames = _frames(video, ctx.dir / 'reports' / 'opening-review-frames', every=.75)
+        if len(frames) < 5:
+            raise Hold('Opening creative review needs readable frame samples')
+
+        def problems(answer):
+            if (not isinstance(answer, dict) or answer.get('decision') not in ('PASS', 'HOLD')
+                    or not isinstance(answer.get('findings'), list)
+                    or any(not isinstance(item, str) or not item.strip() for item in answer['findings'])
+                    or (answer['decision'] == 'HOLD' and not answer['findings'])):
+                return ['decision must be PASS or HOLD, with specific findings for a hold']
+            return []
+
+        result = _ask(
+            'Review the long-format opening using these frames in timeline order: '
+            + ', '.join(str(frame) for frame in frames) + '. Hold if an intended action has no visible consequence, '
+            'the visual hook reads as unrelated generic inserts, important faces or hands are obscured, '
+            'or the same setup lingers before the ending. A date or short factual label is appropriate, '
+            'but burned-in narration subtitles are not. Camera drift alone is not character movement. '
+            'Return JSON {"decision":"PASS or HOLD","findings":["specific issue with approximate timestamp"]}.',
+            problems, model=ai.SONNET, effort='medium', tools=('Read',), tools_required=True, timeout=20 * 60)
+        if _sha(video) != digest:
+            raise Hold('the opening changed during creative review')
+        result = {**result, 'video_sha256': digest, 'at': now_iso()}
+        write_json(report, result)
+    if result.get('decision') != 'PASS':
+        raise Hold('Opening creative review held bulk artwork: ' + '; '.join(result.get('findings') or [])[:400])
 
 
 def _edit_findings(rv: dict, edit: dict) -> None:
@@ -566,7 +886,7 @@ def review(ctx: Ctx) -> str:
               'characters, no wrong person/object in a scene), factual_integrity (no claim beyond the narration), '
               'editing (variety, pacing), captions. ON-SCREEN TEXT RULES for this long video (the house style, like '
               'the reference channels Rover Explains and Born in Lore): the video title card at the start and a chapter '
-              'title card (large text with a red underline) at the start of each chapter are INTENDED - they are not '
+              'title card plus occasional factual labels for dates, places or names are intended - they are not '
               'captions and never a defect. Word captions are deliberately NOT burned in: the subtitles are a separate '
               '.srt file uploaded to YouTube. So rate captions 5 unless you see word-by-word caption text or slam-in '
               'words in the frames, or a title card that is cut off, misspelt or unreadable. '
@@ -622,21 +942,70 @@ def shorts(ctx: Ctx) -> str:
     return f'{len(made)} Shorts queued: ' + ', '.join(made.values())
 
 
+def _vertical_review(ctx, qc):
+    """Judge the exact rendered vertical export against the approved Shorts criteria."""
+    from sections.review import creative_v2 as cq
+    from sections.setup import profile as profiles
+    from studio.pro import ai
+
+    frames = _frames(ctx.dir / 'video.mp4', ctx.dir / 'reports' / 'short-review-frames', 1.5)
+    if len(frames) < 2:
+        raise Hold('too few vertical frames for a separate creative review')
+    prompt = (
+        'Review this exact vertical Short, sampled at evenly spaced points across the video. '
+        'Read these images in order: ' + ', '.join(str(frame) for frame in frames) + '. '
+        'Apply the approved Hulk and Yinsen standards: the first shot establishes a visual question or stakes, '
+        'distinct setups carry the story, faces and the hands performing the action are readable on a phone, '
+        'and the ending shows a consequence. Do not credit a zoom as character movement. Check the word-by-word '
+        'red highlight and short hook for readability and whether either covers important action. '
+        'Use null for audio and voice because these are frame samples. '
+        'Return JSON with ratings for story, visual_storytelling, factual_integrity, voice, editing, captions and audio '
+        '(each {"rating": number or null, "note": "..."}), defects [{"id":"d1","severity":"high",'
+        '"root_cause":"crop","start":0,"note":"..."}] and hard_gates '
+        '{"misleading_imagery":false,"factual_contradiction":false}.'
+    )
+    reviewed = _ask(prompt, cq.validate, model=ai.SONNET, effort='medium', tools=('Read',), tools_required=True,
+                    timeout=20 * 60)
+    rubric = profiles.PROFILES[PROFILE]['creative_rubric']
+    score = cq.score(reviewed, rubric, {'technical': qc['pass'], 'rights': [], 'facts': [],
+                                       'listened': ('automated', 'narration reused from the reviewed long chapter'),
+                                       'evidence': []})
+    return reviewed, score
+
+
 def cut(ctx: Ctx) -> str:
     """A chapter Short takes its rendered video and records from the long video it was cut from."""
     _lib()
     job = ctx.job()
     parent, ch = Path(job['parent_dir']), job['chapter']
+    prior_upload = read_json(ctx.dir / 'upload.json') or {}
+    if prior_upload.get('ready'):
+        write_json(ctx.dir / 'upload.json', {**prior_upload, 'ready': False})
     st = read_json(parent / 'state.json') or {}
     if (st.get('stages', {}).get('review') or {}).get('status') != 'done':
         raise Wait(f"waiting for {job['parent']} to pass its review")
-    src = parent / 'renders' / f'short-{ch}.mp4'
-    if not src.is_file():
-        raise Hold(f'{src.name} is missing in {job["parent"]} - re-run its render stage')
-    shutil.copy2(src, ctx.dir / 'video.mp4')
+    pq = read_json(parent / 'creative_qc.json') or {}
+    if (pq.get('score') or {}).get('decision') != 'PASS':
+        raise Hold(f"the long video {job['parent']} did not pass its creative review")
+    manifest = read_json(parent / 'renders' / 'shots.json') or {}
+    shots = (manifest.get('chapters') or {}).get(ch)
+    if not shots:
+        raise Hold(f'the reviewed long video is missing its shot plan for chapter {ch}')
+    if manifest.get('shorts_deferred'):
+        long_video = parent / 'video.mp4'
+        if not long_video.is_file() or pq.get('video_sha256') != _sha(long_video):
+            raise Hold('the current long export has not passed its exact creative review')
+        import longform
+        _status(ctx, f'rendering Shorts chapter {ch} after the long video passed review')
+        longform.render_reviewed_short(parent, ch, shots, ctx.dir)
+    else:
+        # Preserve compatibility with long videos rendered before the formats were split.
+        src = parent / 'renders' / f'short-{ch}.mp4'
+        if not src.is_file():
+            raise Hold(f'{src.name} is missing in {job["parent"]} - re-run its render stage')
+        shutil.copy2(src, ctx.dir / 'video.mp4')
+        shutil.copy2(parent / 'renders' / f'short-{ch}.srt', ctx.dir / 'subtitles.srt')
     shutil.copy2(parent / 'narration' / ch / 'narration.wav', ctx.dir / 'narration.wav')
-    shutil.copy2(parent / 'renders' / f'short-{ch}.srt', ctx.dir / 'subtitles.srt')
-    shots = (read_json(parent / 'renders' / 'shots.json') or {})['chapters'][ch]
     write_json(ctx.dir / 'storyboard.json', {'format': 'short', 'parent': job['parent'], 'chapter': ch, **shots})
     qc = qc_record(ctx.dir / 'video.mp4', (1080, 1920), (15, 180), shots['shots'])
     write_json(ctx.dir / 'qc.json', qc)
@@ -651,18 +1020,26 @@ def cut(ctx: Ctx) -> str:
             f"is not affiliated with or endorsed by {owner}. The artwork is original illustration; no comic panels or "
             'film footage are used.\n\nMade with AI assistance: AI-generated illustrations and animation, and a '
             f'synthetic narration voice.\n\n{_channel_tag()}#Shorts')
-    write_json(ctx.dir / 'upload.json', {'file': str(ctx.dir / 'video.mp4'), 'title': title, 'description': desc,
-                                         'tags': sc.get('tags', []), 'format': 'short', 'ai_disclosure': True,
-                                         'made_for_kids': False, 'ready': qc['pass']})
-    from sections.review import creative_v2 as cq
-    pq = read_json(parent / 'creative_qc.json') or {}
-    write_json(ctx.dir / 'creative_qc.json', {'video_sha256': _sha(ctx.dir / 'video.mp4'), 'inputs': cq.fingerprints(ctx.dir),
-                                              'review': pq.get('review'), 'score': pq.get('score'), 'profile': PROFILE,
-                                              'inherited_from': {'video': job['parent'],
-                                                                 'video_sha256': pq.get('video_sha256')},
-                                              'at': now_iso()})
+    upload = {'file': str(ctx.dir / 'video.mp4'), 'title': title, 'description': desc,
+              'tags': sc.get('tags', []), 'format': 'short', 'ai_disclosure': True,
+              'made_for_kids': False, 'ready': False}
+    write_json(ctx.dir / 'upload.json', upload)
     if not qc['pass']:
         raise Hold('technical QC: ' + '; '.join(qc['fail_reasons']))
-    if (pq.get('score') or {}).get('decision') != 'PASS':
-        raise Hold(f"the long video {job['parent']} did not pass its creative review")
+    from sections.review import creative_v2 as cq
+    if sc.get('format_review_version') == FORMAT_REVIEW_VERSION:
+        export_hash = _sha(ctx.dir / 'video.mp4')
+        review, score = _vertical_review(ctx, qc)
+        if _sha(ctx.dir / 'video.mp4') != export_hash:
+            raise Hold('the Short export changed during its vertical review')
+        source = {'layout': 'short', 'benchmark': ['Hulk', 'Yinsen']}
+    else:
+        review, score = pq.get('review'), pq.get('score')
+        source = {'inherited_from': {'video': job['parent'], 'video_sha256': pq.get('video_sha256')}}
+    write_json(ctx.dir / 'creative_qc.json', {'video_sha256': _sha(ctx.dir / 'video.mp4'), 'inputs': cq.fingerprints(ctx.dir),
+                                              'review': review, 'score': score, 'profile': PROFILE,
+                                              'at': now_iso(), **source})
+    if (score or {}).get('decision') != 'PASS':
+        raise Hold(f"vertical creative review {(score or {}).get('decision', 'missing')}")
+    write_json(ctx.dir / 'upload.json', {**upload, 'ready': True})
     return f"Short of chapter {ch}: {qc['duration']:.0f} s"

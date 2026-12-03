@@ -229,3 +229,32 @@ def test_every_route_in_the_table_has_a_handler_and_every_post_is_protected():
               '/api/onboarding/quick/test': 'POST', '/api/onboarding/channel/history': 'GET', '/download/d/S1': 'GET'}
     for path, method in sample.items():
         assert router.find(method, path) is not None, path
+
+
+def test_factory_floor_and_pilot_route_are_private_and_do_not_guess_progress(server):
+    from PIL import Image
+    from studio.state import write_json
+
+    ref = 'L20991231_41'
+    folder = context.current().daily / '2099-12-31' / ref
+    inbox = folder / 'art/inbox'
+    inbox.mkdir(parents=True)
+    Image.new('RGB', (72, 48), '#345678').save(inbox / 'A1.png')
+    write_json(folder / 'state.json', {'title': 'Synthetic demo', 'status': 'running',
+                                       'pipeline': [{'id': 'render'}],
+                                       'stages': {'art': {'status': 'done'},
+                                                  'render': {'status': 'running', 'started': 'one'}}})
+    floor = '/api/v2/production-floor?job=' + ref
+    pilot = '/pilot-opening/' + ref
+    for private in (floor, pilot, '/api/v2/production-floor/image?job=' + ref + '&key=A1'):
+        assert call(server, 'GET', private)[0] == 401
+    assert call(server, 'GET', '/static/factory-floor.html')[0] == 303
+    auth = login(server)
+    assert call(server, 'GET', '/static/factory-floor.html', headers=auth)[0] == 200
+    _, _, result = call(server, 'GET', floor, headers=auth)
+    job = result['data']['job']
+    assert job['artwork_total'] == 1 and job['artwork'][0]['key'] == 'A1'
+    assert job['render']['active'] is True and job['render']['done'] is None
+    code, headers, thumb = call(server, 'GET', job['artwork'][0]['url'], headers=auth)
+    assert code == 200 and headers['Content-Type'] == 'image/jpeg' and thumb.startswith(bytes((255, 216)))
+    assert call(server, 'GET', pilot, headers=auth)[0] == 404

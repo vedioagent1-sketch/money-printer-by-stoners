@@ -208,7 +208,7 @@ dialog.ask .ask-input, dialog.ask input[type=number] { width: 100%; }
 dialog.ask .actions { margin-top: 18px; justify-content: flex-end; }
 
 /* setup mode: only the steps, centred, no menu */
-body.setup-mode nav#nav, body.setup-mode #stop { display: none; }
+body.setup-mode nav#nav { display: none; }
 body.setup-mode .shell { grid-template-columns: minmax(0, 960px); justify-content: center; }
 body.setup-mode main { padding-top: 44px; max-width: 960px; }
 .setup-back { display: inline-flex; align-items: center; gap: 6px; margin: 24px 0 0 48px; font-size: .88rem; font-weight: 550;
@@ -228,8 +228,3 @@ body.setup-mode main { padding-top: 44px; max-width: 960px; }
 }
 @media (prefers-reduced-motion: reduce) { .badge.working::before, .timeline li.running .tick { animation: none; } }
 .setup-back:not([hidden]) ~ main { padding-top: 14px; }
-.brand-by { font-weight: 450; color: var(--muted); margin-left: 2px; }
-.check-row { align-items: center; }
-.check-row > .tick { width: 22px; height: 22px; flex: none; border-radius: 50%; display: grid; place-items: center;
-  font-size: .75rem; font-weight: 700; border: 1.5px solid var(--hair-2); }
-.check-row > .tick.ok { background: var(--success); border-color: var(--success); color: #06140d; }

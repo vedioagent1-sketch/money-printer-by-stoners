@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Factory Floor</title>
+<link rel="stylesheet" href="/static/css/factory-floor.css">
+<script type="module" src="/static/js/pages/factory-floor.js"></script>
+</head>
+<body><main class="wrap">
+<div class="top"><div class="brand"><span class="mark" aria-hidden="true">⟐</span>Factory Floor</div>
+<div class="meta"><b id="connection" role="status">Connecting</b><a href="/#/live">Back to dashboard</a></div></div>
+<header class="head"><div><div class="kicker">Live production view</div><h1>Watch it come together.</h1>
+<p>Follow saved artwork into the scene folder and check the factory’s real render progress.</p></div>
+<div class="actions"><button type="button" id="motion" aria-pressed="false">Pause motion</button><button type="button" id="refresh">↻ Refresh</button></div></header>
+<section class="board" aria-label="Animated production floor">
+<div class="boardbar"><div class="job"><span class="kicker" id="job">Finding production…</span><a id="report" hidden>Open job report ↗</a></div>
+<div class="switch" aria-label="Focus a work area"><button type="button" id="goArt" aria-pressed="false">Pictures</button><button type="button" id="goRender" aria-pressed="false">Rendering</button></div></div>
+<div class="nodes">
+<section class="node" id="nodeArt" tabindex="-1" aria-labelledby="artTitle"><div class="nodebar"><span class="index">01 / Input</span><span class="chip" id="genstate">Waiting</span></div>
+<h2 class="name" id="artTitle">Picture generator</h2><div class="stage"><div class="inputframe"><div class="picture-pane" id="picture">No saved picture yet</div><i class="scan" aria-hidden="true"></i></div></div><p class="sub" id="gentext">Newly saved pictures appear here.</p></section>
+<section class="node" id="nodeFolder" aria-labelledby="folderTitle"><div class="nodebar"><span class="index">02 / Storage</span><span class="chip" id="saved">No pictures</span></div>
+<h2 class="name" id="folderTitle">Scene folder</h2><div class="inbox" id="folder"><span class="folderlabel mono">Scenes / Inbound</span>
+<div class="folder-tray" id="tray" role="group" aria-label="Saved pictures"><span class="folderempty">Waiting for the first saved picture</span></div></div><p class="sub" id="folderHint">Select a thumbnail to inspect it.</p></section>
+<section class="node" id="nodeRender" tabindex="-1" aria-labelledby="renderTitle"><div class="nodebar"><span class="index">03 / Processing</span><span class="chip" id="renderstate">Waiting</span></div>
+<h2 class="name" id="renderTitle">Render desk</h2><div class="renderimage" id="renderimage"><div id="renderart" class="picture-pane">Waiting for the renderer</div>
+<div class="render-grid" aria-hidden="true"></div><i class="scan" aria-hidden="true"></i></div>
+<div class="shot-progress"><progress id="progress" max="1" aria-label="Reported render progress" hidden></progress><p class="sub" id="progressText">No render progress reported.</p></div></section>
+</div>
+<div class="events"><span class="mono">Latest event</span><strong class="eventtext" id="last" role="status">Waiting for a factory snapshot.</strong><span class="stamp" id="stamp"></span></div>
+</section><div class="foot"><span>Artwork shown here has already been saved. The render desk shows source art, not a video preview.</span><span>FACTORY FLOOR / LIVE</span></div>
+</main></body></html>

@@ -19,9 +19,9 @@ REFERENCE = {
     'p90_shot_s': 4.5,
     'max_shot_s': 7.0,         # the longest hold seen; title cards included
     'frozen_share': 0.10,      # shots where nothing visibly changes
-    'new_picture_s': 3.0,      # Rover / Born in Lore: a NEW set-up every shot (~3 s); the Hulk episode 2.6 s. A
+    'new_picture_s': 3.0,      # Rover / Born in Lore: a NEW set-up every shot (~3 s); the Yinsen episode 2.6 s. A
                                # reframe of the same picture counts as a cut, not as a new picture.
-    'same_picture_run': 4,     # cuts in a row back to the same picture (Hulk episode: 4); more reads as "a still
+    'same_picture_run': 4,     # cuts in a row back to the same picture (Yinsen episode: 4); more reads as "a still
                                # bouncing left and right" (owner, 2 Dec 2026)
 }
 FROZEN_DIFF = 2.0              # mean absolute grey-level change (0-255) between a shot's first and last frame

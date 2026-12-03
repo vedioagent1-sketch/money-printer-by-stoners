@@ -54,6 +54,8 @@ ROUTES: tuple[Route, ...] = (
     Route('GET', r'/api/v2/operations/[0-9a-f]{12}', 'api', 'background operation status'),
     Route('GET', r'/api/v2/(?:engine|config|audit)', 'api', 'engine state, effective redacted configuration, history'),
     Route('POST', r'/api/v2/engine/control', 'api', 'start / pause / resume the engine'),
+    Route('GET', r'/api/v2/production-floor', 'api', 'Factory Floor artwork and render evidence'),
+    Route('GET', r'/api/v2/production-floor/image', 'media', 'owner-only generated artwork thumbnail'),
     Route('GET', r'/api/v2/render-profile', 'api', 'rendering profile, live HMA prerequisite and owner instructions'),
     Route('POST', r'/api/v2/render-profile', 'api', 'owner selects the rendering profile (HMA / SAFE / RESTRICTED-COOL)'),
     # legacy GET API
@@ -65,6 +67,7 @@ ROUTES: tuple[Route, ...] = (
     Route('GET', r'/api/video/' + SEG, 'api', 'video detail'),
     # media
     Route('GET', r'/pilot-video/' + SEG + '/' + SEG, 'media', 'Setup pilot video'),
+    Route('GET', r'/pilot-opening/' + VID, 'media', 'Owner-only qualified comic opening proof'),
     Route('GET', r'/setup-reference/' + SEG, 'media', 'Setup reference video'),
     Route('GET', r'/preset-media/(?:voices|styles)/' + SEG, 'media', 'voice and style preset previews'),
     Route('GET', r'/(?:screening|preview|flow)/' + SEG, 'media', 'screening, preview, flow'),

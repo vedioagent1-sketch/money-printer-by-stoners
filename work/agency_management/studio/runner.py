@@ -28,6 +28,7 @@ class Runner:
         self.now = now or dt.datetime.now
         self.clock = clock or time.time
         self.log = log
+        self._quarantined = {}
         self.pipes = pl.load(cfg.pipeline)
         legacy.bind(cfg)
 
@@ -36,9 +37,80 @@ class Runner:
         today = self.now().date()
         return [today - dt.timedelta(days=k) for k in range(self.cfg.days_back, -2, -1)]   # yesterday, today, tomorrow
 
+    def _bad_record(self, path, exc):
+        """Leave the original file intact for repair; suppress repeat diagnostics for the same revision."""
+        path = Path(path)
+        try:
+            st = path.stat()
+            revision = (st.st_mtime_ns, st.st_size)
+        except OSError:
+            revision = None
+        reason = f'{type(exc).__name__}: {exc}'[:300]
+        if self._quarantined.get(path) == (revision, reason):
+            return
+        if len(self._quarantined) >= 1024:
+            self._quarantined.pop(next(iter(self._quarantined)))
+        self._quarantined[path] = revision, reason
+        ref = path.relative_to(self.cfg.root).as_posix() if path.is_relative_to(self.cfg.root) else path.name
+        self.log(f'! ignored record {ref}: {reason}')
+        try:
+            append_jsonl(self.cfg.studio_dir / 'runner_errors.jsonl',
+                         {'record': ref, 'error': reason, 'kind': 'invalid_record'})
+        except OSError as err:
+            self.log(f'! could not record engine diagnostic: {err}')
+
+    def _record(self, path, expected, *, missing=None):
+        try:
+            data = json.loads(Path(path).read_text(encoding='utf-8-sig'))
+        except FileNotFoundError:
+            if missing is not None:
+                return missing
+            raise
+        if not isinstance(data, expected):
+            raise ValueError(f'expected a {expected.__name__} record')
+        return data
+
+    def _state(self, v):
+        try:
+            st = self._record(v.path, dict)
+            pipe = st.get('pipeline')
+            stages = st.get('stages')
+            if not isinstance(pipe, list) or not isinstance(stages, dict) or 'status' not in st:
+                raise ValueError('missing or invalid pipeline, stages or status')
+            ids = set()
+            for step in pipe:
+                if not isinstance(step, dict) or not isinstance(step.get('id'), str):
+                    raise ValueError('invalid pipeline stage')
+                sid = step['id']
+                cur = stages.get(sid)
+                if sid in ids or not isinstance(cur, dict) or cur.get('status') not in (
+                        'pending', 'running', 'waiting', 'done', 'failed', 'skipped'):
+                    raise ValueError('duplicate stage or invalid stage record')
+                if not isinstance(step.get('needs', []), list) or any(not isinstance(r, str) for r in step.get('needs', [])):
+                    raise ValueError('invalid stage resource list')
+                active_s = cur.get('active_s', 0)
+                if not isinstance(active_s, (int, float)):
+                    raise ValueError('invalid stage duration')
+                ids.add(sid)
+            if any(sid not in ids and isinstance(cur, dict) and cur.get('status') == 'running'
+                   for sid, cur in stages.items()):
+                raise ValueError('running stage is missing from the locked pipeline')
+            return st
+        except (OSError, ValueError) as exc:
+            self._bad_record(v.path, exc)
+            return None
+
     def discover(self):
         cfg, units = self.cfg, []
-        posted = {p.get('id') for p in (read_json(Path(cfg.tiktok_root) / 'posted.json', []) or [])}
+        posted_path = Path(cfg.tiktok_root) / 'posted.json'
+        try:
+            ledger = self._record(posted_path, list, missing=[])
+            if any(not isinstance(p, dict) for p in ledger):
+                raise ValueError('invalid publication ledger entry')
+            posted = {p['id'] for p in ledger if isinstance(p.get('id'), str)}
+        except (OSError, ValueError) as exc:
+            self._bad_record(posted_path, exc)
+            posted = None                       # fail closed for new copies, not for unrelated work
         tomorrow = self.now().date() + dt.timedelta(days=1)
         if cfg.on('writer'):
             jobs = cfg.daily / str(tomorrow) / 'jobs'
@@ -46,49 +118,58 @@ class Runner:
             day_dir = cfg.daily / str(tomorrow) / '_day'
             if day_dir.exists() or (self.now().hour >= cfg.write_hour and have < self._day_count(tomorrow)):
                 units.append(create(day_dir, 'day', self.pipes['day'], day=str(tomorrow)))
-            # the dashboard's "Write today's videos now" (owner, 22 Nov): today's writing goes through the engine too,
-            # so it has a state and shows on the board like the nightly run
             today = self.now().date()
             today_dir = cfg.daily / str(today) / '_day'
-            asked = (read_json(cfg.studio_dir / 'write_request.json', {}) or {}).get('day') == str(today)
+            request = cfg.studio_dir / 'write_request.json'
+            try:
+                asked = self._record(request, dict, missing={}).get('day') == str(today)
+            except (OSError, ValueError) as exc:
+                self._bad_record(request, exc)
+                asked = False
             if today_dir.exists() or asked:
                 units.append(create(today_dir, 'day', self.pipes['day'], day=str(today)))
         later = []
         for d in self._days()[:2]:   # special Shorts of yesterday/today, first: they are time-sensitive
             for job in sorted((cfg.extra / str(d) / 'jobs').glob('*.json')):
-                u = self._unit(cfg.extra / str(d) / job.stem, 'youtube', job, extra=True)
                 try:
-                    post = json.loads(job.read_text(encoding='utf-8-sig')).get('post', True)
-                except Exception:
-                    post = True
-                # owner (21 Nov): a download-only special order never holds up the daily videos
-                (units if post else later).append(u)
+                    spec = self._record(job, dict)
+                    unit = self._unit(cfg.extra / str(d) / job.stem, 'youtube', job, spec=spec, extra=True)
+                except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+                    self._bad_record(job, exc)
+                    continue
+                # A download-only special order never holds up daily videos.
+                (units if spec.get('post', True) else later).append(unit)
         tt = []
-        # one copy per Short for every platform that makes copies (platforms.py); TikTok is the only one so far
-        copies = [(n, p) for n, p in platforms.copies(cfg) if n not in cfg['switches'] or cfg.on(n)]
+        copies = ([(n, p) for n, p in platforms.copies(cfg) if n not in cfg['switches'] or cfg.on(n)]
+                  if posted is not None else [])
         for d in self._days():
             jobs = sorted((cfg.daily / str(d) / 'jobs').glob('*.json'), key=lambda p: (not p.stem.startswith('S'), p.name))
             for job in jobs:
                 if not platforms.needs_main(cfg, job.stem.startswith('S')):
-                    continue                     # YouTube switched off and no other platform needs this video
-                units.append(self._unit(cfg.daily / str(d) / job.stem, 'youtube', job))
-                if not job.stem.startswith('S') or '_DE' in job.stem or not self._has_copy_line(job):
+                    continue
+                try:
+                    spec = self._record(job, dict)
+                    units.append(self._unit(cfg.daily / str(d) / job.stem, 'youtube', job, spec=spec))
+                except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+                    self._bad_record(job, exc)
+                    continue
+                if not job.stem.startswith('S') or '_DE' in job.stem:
                     continue
                 for name, p in copies:
                     folder = platforms.copy_folder(cfg.tiktok_root, job.stem, p)
-                    tt.append(self._unit(folder, name, None, src=str(job), posted=posted, copy=p['copy'],
-                                         pipe=platforms.pipeline(name, p)))
+                    try:
+                        if self._has_copy_line(spec):
+                            tt.append(self._unit(folder, name, None, spec=spec, src=str(job), posted=posted,
+                                                 copy=p['copy'], pipe=platforms.pipeline(name, p)))
+                    except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+                        self._bad_record(job, exc)
         return units + tt + later
 
     @staticmethod
-    def _has_copy_line(job):
+    def _has_copy_line(spec):
         """False for a profile job whose profile makes no platform copies (comic_story_v1: YouTube only)."""
         from sections.setup import profile as creative
-        try:
-            spec = json.loads(Path(job).read_text(encoding='utf-8-sig'))
-            return not creative.requested(spec) or creative.pipeline_for(spec, 'tiktok') is not None
-        except (OSError, ValueError):
-            return True
+        return not creative.requested(spec) or creative.pipeline_for(spec, 'tiktok') is not None
 
     def _day_count(self, day):
         """Jobs the writer owes for `day`: the active channel plan decides (channel_rules.py); 6 on the original channel."""
@@ -97,14 +178,14 @@ class Runner:
         import channel_rules
         return channel_rules.day_plan(day.strftime('%Y%m%d'), day, data=self.cfg.root).count
 
-    def _unit(self, folder, kind, job, posted=(), **info):
+    def _unit(self, folder, kind, job, posted=(), spec=None, **info):
         v = Video(folder)
         if v.exists():
             return v
         m = self.cfg.get('pipelines') or {}                                      # e.g. youtube -> youtube_pro
         fmt = info.get('format')
         if job is not None and fmt is None:
-            fmt = json.loads(Path(job).read_text(encoding='utf-8-sig')).get('format')
+            fmt = spec.get('format')
         name = info.pop('pipe', None)
         if name == 'tiktok_pro' or name not in self.pipes:      # the language copy keeps the configured TikTok pipeline
             name = None
@@ -112,16 +193,15 @@ class Runner:
         # Phase 8: a job that explicitly asks for a versioned creative profile gets that profile's pipeline (its copies
         # too); everything else keeps the configured legacy pipeline. Never inferred from the subject or title.
         from sections.setup import profile as creative
-        src_spec = None
-        src_path = job if job is not None else info.get('src')
-        if src_path and Path(src_path).exists():
-            src_spec = json.loads(Path(src_path).read_text(encoding='utf-8-sig'))
+        src_spec = spec
         v2 = creative.pipeline_for(src_spec, 'youtube' if kind == 'youtube' else 'tiktok')
         if v2:
             pipe = self.pipes[v2]
         if job is not None:
-            spec = json.loads(Path(job).read_text(encoding='utf-8-sig'))
-            info.update(job=str(job), format=spec.get('format'), title=spec.get('title', '')[:100])
+            title = spec.get('title') or ''
+            if not isinstance(title, str):
+                raise ValueError('invalid job title')
+            info.update(job=str(job), format=spec.get('format'), title=title[:100])
         else:
             tj = Path(self.cfg.tiktok_root) / 'jobs' / f'{Path(folder).name}.json'
             info.update(format='short', **({'job': str(tj)} if tj.exists() else {}))
@@ -158,25 +238,39 @@ class Runner:
 
     # ---------------- one tick ----------------
     def tick(self):
-        units = self.discover()
+        eligible = {v.dir: v for v in self.discover()}
+        known = {**eligible, **{v.dir: v for v in self.existing()}}
+        valid = {d: st for d, v in known.items() if (st := self._state(v)) is not None}
         busy = {}
-        for v in units:          # running workers hold their resources first
-            st = v.load()
-            for s in st['pipeline']:
-                if st['stages'].get(s['id'], {}).get('status') == 'running':
-                    for r in s.get('needs', []):
-                        busy[r] = v.id
-        # pass 1: collect finished workers first, so a freed CPU goes to the FIRST waiting video in line, not to whichever
-        # video happens to come after the finished one (20 Nov shadow: Short 1 waited 4 h behind later videos)
-        running = [v for v in units if any(s.get('status') == 'running' for s in v.load()['stages'].values())]
-        for v in running + units:
+        running = {}
+        for d, st in valid.items():
+            active = [s for s in st['pipeline'] if st['stages'][s['id']]['status'] == 'running']
+            if active:
+                running[d] = active
+                for stage in active:
+                    for resource in stage.get('needs', []):
+                        busy[resource] = known[d].id
+        # Previously started work must still own its resources after midnight, a deleted job, or a disabled switch.
+        # Poll those workers, but never use reconciliation to start their next stage.
+        for d, stages in running.items():
+            if d in eligible:
+                continue
+            v = known[d]
+            try:
+                for stage in stages:
+                    self.poll(v, stage, busy)
+            except Exception as exc:
+                self._bad_record(v.path, exc)
+        # Preserve priority and same-video handoff for currently eligible videos. Keep any still-running orphan visible.
+        units = [v for d, v in eligible.items() if d in valid]
+        for v in [v for v in units if v.dir in running] + [v for v in units if v.dir not in running]:
             try:
                 self.advance(v, busy)
-            except Exception as e:   # one broken video must not stop the others
-                self.log(f'! {v.id}: {type(e).__name__}: {e}')
-                append_jsonl(self.cfg.studio_dir / 'runner_errors.jsonl', {'video': v.id, 'error': f'{type(e).__name__}: {e}'[:500]})
-        self.board(units)
-        return units
+            except Exception as exc:
+                self._bad_record(v.path, exc)
+        visible = units + [known[d] for d in running if d not in eligible]
+        self.board(visible)
+        return visible
 
     def advance(self, v, busy):
         for _ in range(len(v.load()['pipeline']) + 1):     # inline stages may finish several steps in one tick
@@ -392,11 +486,13 @@ class Runner:
     def board(self, units):
         rows = {'failed': [], 'running': [], 'waiting': [], 'pending': [], 'done': []}
         for v in units:
-            st = v.load()
+            st = self._state(v)
+            if st is None:
+                continue
             kind, stage = pl.next_step(st)
             line = f"- {v.id}: {pl.summary(st)}"
             if kind == 'failed':
-                err = (st['stages'][stage['id']].get('error') or '').splitlines()[:1]
+                err = str(st['stages'][stage['id']].get('error') or '').splitlines()[:1]
                 rows['failed'].append(f"{line}\n  - **{stage['id']}** failed: {err[0][:160] if err else ''} - see {v.dir.name}/reports/{stage['id']}.md, "
                                       f"then `python -m studio retry {v.id}`")
             elif kind == 'done':
@@ -419,7 +515,7 @@ class Runner:
                            ('Queued', 'pending'), ('Finished', 'done')):
             out += [f'## {title} ({len(rows[key])})'] + (rows[key] or ['- nothing']) + ['']
         out += ['## AI calls today'] + ([f'- {k}: {n}' for k, n in sorted(usage.items())] or ['- none'])
-        if lim and lim.get('until', '') > self.now().isoformat():
+        if isinstance(lim, dict) and isinstance(lim.get('until'), str) and lim['until'] > self.now().isoformat():
             out.append(f"- usage limit: {lim.get('host')} until {lim['until'][:16]}")
         (self.cfg.root / 'STATUS.md').write_text('\n'.join(out) + '\n', encoding='utf-8')
 
@@ -432,7 +528,7 @@ class Runner:
                     r = json.loads(line)
                 except json.JSONDecodeError:
                     continue
-                if r.get('at', '').startswith(today):
+                if isinstance(r, dict) and isinstance(r.get('at'), str) and r['at'].startswith(today):
                     k = f"{r.get('host')} {r.get('model') or ''}".strip()
                     n[k] = n.get(k, 0) + 1
         return n
@@ -458,8 +554,14 @@ class Runner:
             ctypes.windll.kernel32.SetThreadExecutionState(0x80000000 | 0x00000001)
         try:
             while True:
-                self.tick()
-                (self.cfg.studio_dir / HEARTBEAT_FILE).write_text(now_iso())     # the dashboard shows the last tick
+                try:
+                    self.tick()
+                except Exception as exc:
+                    if once:
+                        raise
+                    self._bad_record(self.cfg.studio_dir / 'tick', exc)
+                else:
+                    (self.cfg.studio_dir / HEARTBEAT_FILE).write_text(now_iso())  # last successful tick
                 if self.cfg.get('legacy_chores'):
                     from sections.engine.chores import daily_report, dashboard_tick
                     for task in (daily_report, dashboard_tick):

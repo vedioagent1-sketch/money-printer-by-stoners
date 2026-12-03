@@ -24,10 +24,11 @@ export function enginePage(outlet) {
       if (!alive) return;
       const pre = r.prerequisites;
       const failing = pre ? pre.checks.filter(c => !c.ok) : [];
-      mount(render, h('h2', null, 'Rendering profile ', chip(r.ready ? 'running' : 'failed', r.ready ? 'ready' : 'blocked')),
+      mount(render, h('h2', null, 'Scene91 rendering profile ', chip(r.ready ? 'running' : 'failed', r.ready ? 'ready' : 'blocked')),
         h('p', {class: 'small'}, r.choices[r.profile]),
+        h('p', {class: 'small muted'}, 'This protection applies to Scene91 jobs. Comic and documentary renders use other paths; this setting does not qualify or limit them.'),
         !r.ready ? h('div', {role: 'alert'},
-          h('p', null, 'HMA jobs are refused until every prerequisite below is met. Nothing renders under an unqualified configuration.'),
+          h('p', null, 'Scene91 HMA jobs are refused until every prerequisite below is met.'),
           h('ul', {class: 'list small'}, failing.map(c => h('li', null, `${c.problem}${c.fix ? ' – fix: ' : ''}`, c.fix ? h('code', null, c.fix) : null)))) : null,
         pre ? h('details', null, h('summary', null, 'HMA operating prerequisite (checked live)'),
           h('ul', {class: 'list small'}, pre.checks.map(c => h('li', null, chip(c.ok ? 'running' : 'failed', c.ok ? 'ok' : 'no'), ` ${c.name}: `,

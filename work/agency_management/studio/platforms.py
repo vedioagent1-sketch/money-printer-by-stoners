@@ -39,7 +39,7 @@ DEFAULTS = {
     'youtube': {'make': True, 'post': True, 'approve': 'each',
                 'shorts_per_day': 5, 'short_times': ['09:00', '12:00', '15:00', '18:00', '21:00'],
                 'long_per_day': 1, 'long_times': ['19:00'],
-                'comic_images': 0, 'comic_clips': 0},          # comic_story_v1 budget per long video (owner's plan)
+                'comic_images': 0, 'comic_clips': 0, 'comic_picture_concurrency': 4},          # comic_story_v1 budget per long video (owner's plan)
     'tiktok': {'make': True, 'post': True, 'approve': 'each', 'copy': 'language', 'lang': 'de',
                'per_day': 3, 'times': ['12:00', '18:00', '21:00']},          # TikTok times are the phone's (German) time
 }
@@ -50,6 +50,12 @@ BUDGET_CAPS = {'comic_images': 200, 'comic_clips': 20}   # 200: a new drawing ev
 
 
 def _budget(name, p, strict):
+    if name == 'youtube':
+        tabs = p['comic_picture_concurrency']
+        if type(tabs) is not int or not 1 <= tabs <= 5:
+            if strict:
+                raise ValueError('YouTube: simultaneous ChatGPT pictures must be 1-5')
+            p['comic_picture_concurrency'] = DEFAULTS[name]['comic_picture_concurrency']
     for key, cap in BUDGET_CAPS.items():
         if key not in p:
             continue
@@ -93,15 +99,23 @@ def path(cfg):
 
 def load(cfg):
     """The settings with every field filled in (defaults for anything missing or invalid)."""
+    broken = False
     try:
-        raw = json.loads(path(cfg).read_text(encoding='utf-8'))
-    except (OSError, ValueError):
+        raw = json.loads(path(cfg).read_text(encoding='utf-8-sig'))
+        if not isinstance(raw, dict):
+            raw, broken = {}, True
+    except FileNotFoundError:
         raw = {}
+    except (OSError, ValueError):
+        raw, broken = {}, True
     out = {}
     for name, base in DEFAULTS.items():
-        got = raw.get(name) if isinstance(raw.get(name), dict) else {}
+        got_raw = raw.get(name, {})
+        got = got_raw if isinstance(got_raw, dict) else {}
         p = {**base, **{k: v for k, v in got.items() if k in base}}
-        p['make'], p['post'] = bool(p['make']), bool(p['post'])
+        # A malformed setting must not silently turn publishing on; in particular bool('false') is True.
+        p['make'] = p['make'] is True
+        p['post'] = not broken and isinstance(got_raw, dict) and p['post'] is True
         p['approve'] = p['approve'] if p['approve'] in APPROVE else base['approve']
         if 'copy' in base:
             p['copy'] = p['copy'] if p['copy'] in MODES else base['copy']

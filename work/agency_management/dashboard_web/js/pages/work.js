@@ -8,7 +8,8 @@ export function livePage(outlet) {
   const jobs = h('div');
   const procs = h('section', {class: 'panel'});
   const typical = h('p', {class: 'muted small'});
-  mount(outlet, h('h1', null, 'Live work'), typical, jobs, procs);
+  const floor = h('a', {class: 'primary', href: '/static/factory-floor.html'}, 'Open animated Factory Floor →');
+  mount(outlet, h('h1', null, 'Live work'), h('div', {class: 'actions'}, floor), typical, jobs, procs);
   return subscribe('active', a => {
     if (!a) return;
     typical.textContent = a.typical ? `Usual making time: Short ${a.typical.S ?? '?'} min · Long ${a.typical.L ?? '?'} min` : '';

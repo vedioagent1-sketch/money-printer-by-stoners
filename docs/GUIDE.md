@@ -71,7 +71,8 @@ Short for every chapter. See [the style](../work/comic/PLAYBOOK.md).
 
 Type a topic - for example *The ENTIRE Story of Doctor Doom* - and press **Make my first video**. The card shows what
 is happening, every production step, and buttons to **Stop**, **Continue** or **Make it again from the script**.
-A whole video takes a few hours (most of it is drawing); you can close the page.
+For animation-enabled comic stories, the factory checks a 20–30 second opening before drawing the rest. Use
+**Open Factory Floor** to follow saved pictures and measured render progress. You can close the page while it works.
 
 <img src="images/setup-6-first-video.png" alt="Step 6: the first video being made" width="90%">
 
@@ -90,11 +91,11 @@ Platform settings) opens up.
 
 | You want to | Where |
 |---|---|
-| see what is being made right now | **Live work** |
+| see saved pictures and measured render progress | **Live work → Factory Floor** |
 | approve or reject a finished video | **Release center** |
 | stop the step that is running | **My channel → Stop now**, or a video's **Repairs** |
 | stop all posting at once | the red **Stop all publishing** button (top bar) |
-| change budgets, times, approval | **Platform settings → YouTube** |
+| change budgets, simultaneous ChatGPT pictures, times, or approval | **Platform settings → YouTube** |
 | order a one-off video | **Special orders → Comic story** |
 | ask a question in plain words | **Assistant → Ask Claude** (needs Claude) |
 
@@ -125,3 +126,13 @@ Codex, plus a free ChatGPT account - slower pictures, same videos.
 - **Pictures stop with "ChatGPT picture limit"** - the factory waits and resumes; nothing is lost.
 - **The dashboard asks something and nothing happens** - questions appear as a box on the page; look for it.
 - **Tests:** `cd work/agency_management && ../comic_pipeline/.venv/bin/python -m pytest -q tests`
+
+The simultaneous-pictures setting defaults to four (range one to five). Lower it if your ChatGPT account hits limits.
+It controls how many requests can run together. The picture allowance per video is a separate setting.
+
+## After updating the factory
+
+After your existing update process installs the code, reopen the dashboard and start the updated engine. If an engine
+is already running, let its active stage finish before restarting it. Pulling a Git checkout updates the files on disk.
+The running dashboard and engine load their own Python code at startup. Use **Make it again from the script** after
+the updated dashboard and engine are running. It requeues the script and the stages that depend on it.

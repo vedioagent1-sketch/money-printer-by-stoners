@@ -88,7 +88,7 @@ def activate(store: Store, key: str | None) -> dict:
     """Make a plan the one the nightly writer follows (channel_rules.py). ``None`` returns to the original brief."""
     if key is not None and store.channel(key) is None:
         raise KeyError(key)
-    store.write_json('active.json', {'key': key})
+    store.write_json('active.json', {'key': key, 'legacy': True} if key is None else {'key': key})
     return {'active': key}
 
 
@@ -107,10 +107,19 @@ def launch_status(store: Store) -> dict:
         connected, why = True, f'channel ••••{config.CHANNEL[-4:]} connected'
     except config.NotConnected as exc:
         connected, why = False, str(exc)
-    checks = {'channel_connected': connected, 'plan_chosen': bool(key), 'pilot_watched': any(p.get('ok') for p in pilots),
-              'launched': bool(launched.get('approved') and launched.get('key') == key)}
+    first = store.read_json(f'channels/{key}/first_video.json') if key else None
+    if first:
+        from .setup_flow import watched_first_binding
+        binding = watched_first_binding(store, key)
+        watched = binding is not None
+    else:
+        binding = None
+        watched = any(p.get('ok') for p in pilots)
+    checks = {'channel_connected': connected, 'plan_chosen': bool(key), 'pilot_watched': watched,
+              'launched': launched.get('approved') is True and launched.get('key') == key
+                          and (not first or (binding is not None and launched.get('comic_binding') == binding))}
     return {'checks': checks, 'channel': why, 'plan': key, 'launched_at': launched.get('at'),
-            'publishing': all(checks.values())}
+            'publishing': all(checks.values()), 'comic_binding': binding}
 
 
 def launch(store: Store, approve: bool) -> dict:
@@ -121,7 +130,8 @@ def launch(store: Store, approve: bool) -> dict:
         missing = [k for k, v in state['checks'].items() if not v and k != 'launched']
         if missing:
             raise channel_mod.PlanError('Before launch: ' + ', '.join(m.replace('_', ' ') for m in missing))
-        store.write_json('launch.json', {'approved': True, 'key': state['plan'], 'at': _dt.datetime.now().isoformat(timespec='seconds')})
+        store.write_json('launch.json', {'approved': True, 'key': state['plan'], 'at': _dt.datetime.now().isoformat(timespec='seconds'),
+                                         **({'comic_binding': state['comic_binding']} if state.get('comic_binding') else {})})
     else:
         store.write_json('launch.json', {'approved': False, 'key': state['plan']})
     return launch_status(store)

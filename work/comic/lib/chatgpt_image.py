@@ -2,19 +2,26 @@
 (owner, 3 Dec 2026: ChatGPT chat has no limit; never Codex for pictures, its work profile has a limit). One image per request, a fresh chat each time, no automatic regeneration; gated by AUTHORIZATION.json and
 receipted in art/raw/ and outputs/Comic/calls.jsonl (host chatgpt-web-chat).
   chatgpt_image.py <episode dir> <key>      (prompts come from <episode>/art/generate.py STYLE/CAST/SCENES)"""
+from contextlib import suppress
 import hashlib
 import json
 import re
 import shutil
 import sys
+import tempfile
 import time
 from pathlib import Path
+from urllib.parse import urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'agency_management'))
 from neo_transport import Neo  # noqa: E402
 import gate  # noqa: E402
 
 REF = re.compile(r'\[ref=(e\d+)\]')
+SIMILARITY_REFUSAL = re.compile(r'guardrails concerning similarity|similarity to third[- ]party content',
+                               re.IGNORECASE)
+REFUSAL_MESSAGE = 'ChatGPT declined the image; no duplicate was sent'
+SIMILARITY_MESSAGE = 'ChatGPT declined the image for similarity to third-party content; no duplicate was sent'
 
 
 def snap(n, page):
@@ -49,7 +56,7 @@ def fetch(n, page, dst, tries=3):
                 time.sleep(3)
                 s = snap(n, page)
             if 'button "Close viewer"' not in s:
-                click(n, page, ref(s, r'button "Generated image 1"'))
+                click(n, page, ref(s, r'(?i)button "Generated image(?: [0-9]+)?"'))
                 time.sleep(2)
             s = snap(n, page)
             if re.search(r'button "Download" \[collapsed\]', s):   # a series: Download opens a menu
@@ -67,24 +74,160 @@ def fetch(n, page, dst, tries=3):
     raise err
 
 
-def recover(ep, key):
-    """Download an image that was already generated (its chat is in the receipt) - no new generation."""
-    ep = Path(ep).resolve()
-    rec_path = sorted((ep / 'art/raw').glob(f'*-{key}.json'))[-1]
-    rec = json.loads(rec_path.read_text())
-    n = Neo()
-    page = n.run(f"const p=await browser.open({json.dumps(rec['chat'])});await p.waitForTime(5000);return p.id;")
-    dst = ep / 'art/inbox' / f'{key}.png'
+def durable_chat(url):
+    """A browser-local placeholder is not an address that survives reopening."""
+    if not isinstance(url, str):
+        return ''
     try:
-        fetch(n, page, dst)
+        parsed = urlsplit(url)
+    except ValueError:
+        return ''
+    if (parsed.scheme != 'https' or parsed.netloc != 'chatgpt.com' or parsed.query
+            or parsed.fragment or not re.fullmatch(r'/c/[a-zA-Z0-9-]{12,80}', parsed.path)):
+        return ''
+    return url
+
+
+def _tab_chat(n, page):
+    return durable_chat(next((t['url'] for t in n.call('tabs', {'action': 'list'})['pages']
+                              if t['page'] == page), ''))
+
+
+def _receipt(path, rec):
+    tmp = None
+    try:
+        with tempfile.NamedTemporaryFile(mode='w', dir=path.parent, prefix='.picture-', delete=False,
+                                         encoding='utf-8') as out:
+            tmp = Path(out.name)
+            json.dump(rec, out, indent=1)
+        tmp.replace(path)
     finally:
+        if tmp is not None:
+            tmp.unlink(missing_ok=True)
+
+
+def _ready(snapshot):
+    return bool(re.search(r'button "(?:Generated image(?: [0-9]+)?|Image 1 is better)"', conversation(snapshot), re.IGNORECASE))
+
+
+def picture_state(snapshot):
+    """Classify just the assistant response, never the user prompt or sidebar."""
+    conv = conversation(snapshot)
+    # Scope image-only replies to the latest prompt. Some views omit the
+    # assistant heading, even though the generated-image button is present.
+    _, user_heading, latest = conv.rpartition('heading "You said:"')
+    turn = latest if user_heading else conv
+    _, assistant_heading, reply = turn.rpartition('heading "ChatGPT said:"')
+    if not (assistant_heading or user_heading):
+        return 'unconfirmed'
+    response, _, composer = (reply if assistant_heading else turn).partition('- form')
+    if SIMILARITY_REFUSAL.search(response):
+        return 'similarity_refused'
+    if _ready('region "Conversation"' + response):
+        return 'ready'
+    if re.search(r'violate our content polic|can.t help with|unable to generate', response, re.IGNORECASE):
+        return 'refused'
+    if LIMIT.search(response):
+        return 'limit'
+    if re.search(r'button "Stop(?: streaming| generating| response)?"', response + composer, re.IGNORECASE):
+        return 'active'
+    # A ready composer plus a response header with no reply body is not active generation.
+    if composer and 'textbox "Ask ChatGPT"' in composer:
+        chrome = re.compile(r'^\s*- button "(?:Copy|Copy response|Read aloud|Share|More actions|Good response|Bad response)"')
+        meaningful = [line for line in response.splitlines() if not chrome.match(line) and re.search(
+            r'^\s*- (?:paragraph|text|img|status|alert|button)\b', line)]
+        if not meaningful:
+            return 'blank'
+    return 'unconfirmed'
+
+
+class BlankReplyTimer:
+    def __init__(self, seconds=120):
+        self.seconds = seconds
+        self.since = None
+
+    def stalled(self, state, now):
+        if state != 'blank':
+            self.since = None
+            return False
+        if self.since is None:
+            self.since = now
+        return now - self.since >= self.seconds
+
+
+def _save_image(n, page, dst):
+    from PIL import Image
+    with tempfile.TemporaryDirectory(prefix='.picture-', dir=dst.parent) as scratch:
+        candidate = Path(scratch) / 'download.png'
+        fetch(n, page, candidate)
+        with Image.open(candidate) as img:
+            img.verify()
+        candidate.replace(dst)
+
+
+def recover_pending(ep, key, text):
+    """Recover the latest matching sent request, never post another one here."""
+    ep = Path(ep)
+    if not re.fullmatch(r'[A-Za-z0-9_-]{1,32}', key):
+        raise ValueError('invalid picture key')
+    prompt_hash = hashlib.sha256(text.encode()).hexdigest()
+    for path in sorted((ep / 'art/raw').glob(f'*-{key}.json'), reverse=True):
         try:
-            n.call('tabs', {'action': 'close', 'page': page})
-        except Exception:                       # noqa: BLE001
-            pass
-    rec['images'] = [{'file': f'inbox/{key}.png', 'sha256': hashlib.sha256(dst.read_bytes()).hexdigest()}]
-    rec['returncode'], rec['recovered'] = 0, time.strftime('%H%M%S')
-    rec_path.write_text(json.dumps(rec, indent=1))
+            rec = json.loads(path.read_text())
+        except (ValueError, OSError):
+            continue
+        if (not isinstance(rec, dict) or rec.get('prompt_sha256') != prompt_hash
+                or rec.get('images') or not rec.get('sent')):
+            continue
+        if rec.get('refused') or rec.get('limit'):
+            return rec
+        counts = rec.get('recovery_checks', 0)
+        checks = (counts if type(counts) is int and 0 <= counts <= 999 else 0) + 1
+        rec['recovery_checks'] = checks
+        url = durable_chat(rec.get('chat'))
+        if not url:
+            rec.update(error='The earlier picture has no reopenable ChatGPT conversation; no duplicate was sent',
+                       waiting=False)
+            _receipt(path, rec)
+            return rec
+        _receipt(path, rec)
+        n = Neo()
+        page = n.run(f"const p=await browser.open({json.dumps(url)});await p.waitForTime(3000);return p.id;")
+        dst = ep / 'art/inbox' / f'{key}.png'
+        try:
+            state = picture_state(snap(n, page)) if _tab_chat(n, page) == url else 'unconfirmed'
+            if state == 'ready':
+                _save_image(n, page, dst)
+                rec.update(images=[{'file': f'inbox/{key}.png', 'sha256': hashlib.sha256(dst.read_bytes()).hexdigest()}],
+                           returncode=0, error='', recovered=time.strftime('%H%M%S'), waiting=False)
+            elif state in ('refused', 'similarity_refused'):
+                rec.update(error=SIMILARITY_MESSAGE if state == 'similarity_refused' else REFUSAL_MESSAGE,
+                           refused=True, waiting=False)
+            else:
+                message = ('ChatGPT still shows a blank reply; no duplicate was sent' if state == 'blank'
+                           else 'The original picture is not available; no duplicate was sent')
+                rec.update(error=message, waiting=checks < 3)
+        except (OSError, RuntimeError, ValueError):
+            rec.update(error='Could not download the original picture; no duplicate was sent', waiting=checks < 3)
+        finally:
+            with suppress(Exception):
+                n.call('tabs', {'action': 'close', 'page': page})
+        _receipt(path, rec)
+        return rec
+    return None
+
+
+def recover(ep, key):
+    """Download an existing generation without sending a new prompt."""
+    ep = Path(ep).resolve()
+    if not re.fullmatch(r'[A-Za-z0-9_-]{1,32}', key):
+        raise ValueError('invalid picture key')
+    paths = sorted((ep / 'art/raw').glob(f'*-{key}.prompt.txt'))
+    if not paths:
+        raise RuntimeError('no original picture request to recover')
+    rec = recover_pending(ep, key, paths[-1].read_text())
+    if not rec or not rec.get('images'):
+        raise RuntimeError((rec or {}).get('error') or 'no recoverable picture')
     print(key, 'recovered')
 
 
@@ -194,7 +337,7 @@ def tidy(ep):
 LIMIT = re.compile(r"(hit|reached) (the|your)[^.]{0,40}limit|image generation limit|try again (later|in|after)", re.I)
 
 
-def draw(ep, key, text, refs, ledger=None):
+def draw(ep, key, text, refs, ledger=None, progress=None, *, keep_chat=False):
     """One picture in a fresh ChatGPT chat (BrowserOS): attach `refs`, send `text`, save <ep>/art/inbox/<key>.png.
     Every request is receipted in <ep>/art/raw/<stem>.json (and `ledger`). Returns the receipt:
     images ([] = none), error, sent (False = nothing was sent, nothing used), refused, limit, chat."""
@@ -202,52 +345,76 @@ def draw(ep, key, text, refs, ledger=None):
     (ep / 'art' / 'raw').mkdir(parents=True, exist_ok=True)
     (ep / 'art' / 'inbox').mkdir(parents=True, exist_ok=True)
     stem = time.strftime('%Y%m%d-%H%M%S') + '-' + key
+    raw_path = ep / 'art/raw' / f'{stem}.json'
+    prompt_hash = hashlib.sha256(text.encode()).hexdigest()
     (ep / 'art/raw' / f'{stem}.prompt.txt').write_text(text)
     t0, saved, err, chat, sent, refused, limit = time.time(), [], '', '', False, False, False
     n = Neo()
     page = n.run("const p=await browser.open('https://chatgpt.com/');await p.waitForTime(3000);return p.id;")
     try:
-        click(n, page, ref(snap(n, page), r'button "Add files and more"'))
-        time.sleep(1)
-        n.call('upload', {'page': page, 'ref': ref(snap(n, page), r'button "Add photos & files'),
-                          'files': [str(r) for r in refs]})
-        for _ in range(30):
-            if snap(n, page).count('button "Remove ') >= len(refs):
-                break
+        if refs:
+            click(n, page, ref(snap(n, page), r'button "Add files and more"'))
             time.sleep(1)
+            n.call('upload', {'page': page, 'ref': ref(snap(n, page), r'button "Add photos & files'),
+                              'files': [str(r) for r in refs]})
+            for _ in range(30):
+                if snap(n, page).count('button "Remove ') >= len(refs):
+                    break
+                time.sleep(1)
         n.run(f"const p=browser.page({page});await p.press('Escape');await p.waitForTime(500);"
               "await p.snapshot({mode:'interactive'});"
               f"await p.fill('{ref(snap(n, page), r'textbox \"Ask ChatGPT\"')}',{json.dumps(text)});return 1;")
         time.sleep(1)
-        click(n, page, ref(snap(n, page), r'button "Send"'))
+        send_ref = ref(snap(n, page), r'button "Send"')
+        intent = {'stem': stem, 'key': key, 'sent': True, 'images': [], 'chat': '',
+                  'prompt_sha256': prompt_hash, 'error': 'Sent or awaiting send confirmation'}
+        _receipt(raw_path, intent)
         sent = True
+        click(n, page, send_ref)
         for _ in range(15):                     # the address becomes /c/<id> once the chat exists
             time.sleep(1)
-            chat = next((t['url'] for t in n.call('tabs', {'action': 'list'})['pages'] if t['page'] == page), '')
-            if '/c/' in chat:
+            chat = _tab_chat(n, page)
+            if chat:
+                _receipt(raw_path, {**intent, 'chat': chat})
                 break
-        for _ in range(60):                     # up to 10 min
-            time.sleep(10)
-            s = conversation(snap(n, page))
-            if re.search(r'violate our content polic|can.t help with|unable to generate', s):
+        deadline = time.monotonic() + 600
+        quiet = BlankReplyTimer()
+        last_state = None
+        while time.monotonic() < deadline:
+            snapshot = snap(n, page)
+            state = picture_state(snapshot)
+            if not chat:
+                chat = _tab_chat(n, page)
+                if chat:
+                    _receipt(raw_path, {**intent, 'chat': chat})
+            if state == 'ready':
+                break
+            if state in ('refused', 'similarity_refused'):
                 refused = True
-                raise RuntimeError('ChatGPT refused the prompt (content policy) - no image')
-            if 'button "Stop"' not in s and LIMIT.search(s) and 'Generated image' not in s:
+                raise RuntimeError(SIMILARITY_MESSAGE if state == 'similarity_refused' else REFUSAL_MESSAGE)
+            if state == 'limit':
                 limit = True
                 raise RuntimeError('ChatGPT picture limit reached - no image')
-            if 'button "Stop"' not in s and ('Generated image' in s or 'Image 1 is better' in s):
-                break
+            if progress and state != last_state:
+                details = {'active': 'ChatGPT is drawing',
+                           'blank': 'ChatGPT has not replied; checking without resending',
+                           'unconfirmed': 'Waiting for ChatGPT to confirm the picture request'}
+                progress(details[state])
+            last_state = state
+            if quiet.stalled(state, time.monotonic()):
+                raise RuntimeError('ChatGPT left a blank reply for two minutes; no duplicate was sent')
+            time.sleep(min(10., max(0., deadline - time.monotonic())))
         else:
-            raise RuntimeError('no image after 10 minutes')
-        chat = next((t['url'] for t in n.call('tabs', {'action': 'list'})['pages'] if t['page'] == page), '') or chat
+            raise RuntimeError('ChatGPT did not return an image before the ten-minute deadline')
+        chat = _tab_chat(n, page) or chat
         dst = ep / 'art/inbox' / f'{key}.png'
-        fetch(n, page, dst)
+        _save_image(n, page, dst)
         saved.append({'file': f'inbox/{key}.png', 'sha256': hashlib.sha256(dst.read_bytes()).hexdigest()})
     except Exception as exc:                    # noqa: BLE001 - recorded; the request still counts
         err = str(exc)[:800]
     finally:
         deleted = ''
-        if '/c/' in chat and (saved or refused or limit):   # picture saved, or none coming: chat not needed
+        if not keep_chat and '/c/' in chat and (saved or refused or limit):   # picture saved, or none coming: chat not needed
             try:
                 delete_chat(n, page)
                 deleted = time.strftime('%Y-%m-%dT%H:%M:%S')
@@ -259,9 +426,10 @@ def draw(ep, key, text, refs, ledger=None):
             pass
     rec = {'stem': stem, 'host': 'chatgpt-web-chat', 'purpose': f'{ep.name} illustration {key}', 'key': key,
            'seconds': round(time.time() - t0, 1), 'returncode': 0 if saved else 1, 'images': saved,
-           'prompt_sha256': hashlib.sha256(text.encode()).hexdigest(), 'error': err, 'sent': sent and not limit,
-           'refused': refused, 'limit': limit, 'chat': chat, 'chat_deleted': deleted}
-    (ep / 'art/raw' / f'{stem}.json').write_text(json.dumps(rec, indent=1))
+           'prompt_sha256': prompt_hash, 'error': err, 'sent': sent,
+           'refused': refused, 'limit': limit, 'chat': chat, 'chat_deleted': deleted,
+           'waiting': bool(sent and chat and not (saved or refused or limit))}
+    _receipt(raw_path, rec)
     if ledger:
         with Path(ledger).open('a') as f:
             f.write(json.dumps(rec) + '\n')

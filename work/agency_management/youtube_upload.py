@@ -46,15 +46,28 @@ GUARD_EXIT = 3      # the release guard refused: nothing was sent (sections/publ
 def upload(spec_path, publish_at=''):
     from studio import preflight
     preflight.guard(Path(spec_path).parent, 'youtube')     # no release check, stopped, rejected or changed: refuse
-    return publish_spec(spec_path, publish_at)
+    return publish_spec(spec_path, publish_at, factory_guard=lambda spec, final=False: preflight.guard_prepared(
+        spec_path, 'youtube', spec, account=CHANNEL, final=final))
 
 
-def publish_spec(spec_path, publish_at=''):
+def _require_clear_copyright(text):
+    # A completed negative check is not the same as a pending check or a generic warning dialog.
+    lines = [' '.join(line.strip().lower().split()) for line in text.splitlines()]
+    if any(('copyright' in line and any(flag in line for flag in ('claim', 'issues found:', 'restriction', 'pending')))
+           or 'still checking' in line for line in lines):
+        raise RuntimeError('YouTube copyright checks are unresolved or flagged; review the draft in Studio')
+    if not ('copyright check complete' in text.lower() and 'no issues found' in text.lower()):
+        raise RuntimeError('YouTube copyright checks are not confirmed clear; review the draft in Studio')
+
+
+def publish_spec(spec_path, publish_at='', *, factory_guard=None):
     """The Studio steps only. Callers must have passed their release gate first: upload() runs the factory release
     check; work/comic/lib/publish_youtube.py requires the owner's recorded release of the exact file."""
     spec = json.loads(Path(spec_path).read_text(encoding='utf-8-sig'))
     if not spec.get('ready'):
         raise SystemExit('Not ready: QC did not pass')
+    if factory_guard:
+        factory_guard(spec)
     neo = Neo()
     try:
         found = already_on_studio(neo, spec['title'][:100], spec.get('format'))
@@ -74,6 +87,8 @@ def publish_spec(spec_path, publish_at=''):
         l=s.text.split('\\n').find(x=>/button "Select files"/.test(x));if(!l)await p.waitForTime(1500);}}
       if(!l)throw Error('Select files button not found');const c=await p.click(l.match(/\\[ref=(e\\d+)\\]/)[1]);return {{id:p.id,c}};""")
     page = r['id']
+    if factory_guard:
+        factory_guard(spec)
     neo.call('upload', {'page': page, 'file': spec['file']})
     # 2. title + description
     # wait for the form in its own runs (each neo run is capped at 30 s; under heavy CPU load the wait + typing went over it)
@@ -158,16 +173,19 @@ def publish_spec(spec_path, publish_at=''):
         if stuck > 60:   # ~10 min without progress
             raise RuntimeError(f'upload stuck at {pct}%')
         time.sleep(10)
-    # second run: each neo run is hard-capped at 30 s. Never publish over a copyright problem.
-    # Never publish over a copyright problem. Small runs (30 s cap each).
-    res.update(neo.run(f"""const p=browser.page({page});const s=await p.snapshot();
-      if(/Copyright check complete/.test(s.text)&&!/No issues found/.test(s.text))throw Error('copyright issue - not publishing');
-      const b=s.refs.find(x=>x.role==='button'&&/^(Publish|Save|Schedule)$/.test(x.name||''));await p.click(b.ref);return {{clicked:b.name}};"""))
-    for _ in range(2):   # "Publish anyway" / "We're still checking your content - Got it" confirmations
-        g = neo.run(f"""const p=browser.page({page});await p.waitForTime(2500);const s=await p.snapshot();
-          const g=s.refs.find(x=>x.role==='button'&&/^(Publish anyway|Schedule anyway|Got it)$/.test(x.name||''));if(g)await p.click(g.ref);return {{g:!!g}};""")
-        if not g.get('g'):
-            break
+    else:
+        raise RuntimeError('upload did not finish before the deadline; left as a draft')
+    # Read rights status before making the irreversible submission. Never click an override prompt.
+    check = neo.run(f"""const p=browser.page({page});const s=await p.snapshot();
+      const b=s.refs.find(x=>x.role==='button'&&x.name==={js('Schedule' if publish_at else 'Publish')});
+      return {{text:s.text,ref:b&&b.ref}};""")
+    _require_clear_copyright(check['text'])
+    if not check.get('ref'):
+        raise RuntimeError('YouTube final publish/schedule button was not found; left as a draft')
+    if factory_guard:
+        factory_guard(spec, final=True)
+    res.update(neo.run(f"""const p=browser.page({page});await p.click({js(check['ref'])});
+      return {{clicked:{js('Schedule' if publish_at else 'Publish')}}};"""))
     res.update(neo.run(f"""const p=browser.page({page});const ok=await p.waitForText({js('Video scheduled' if publish_at else 'Video published')},{{timeout:20000}});
       return {{published:ok.matched}};"""))
     if publish_at and not res.get('published'):

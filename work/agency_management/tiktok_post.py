@@ -133,11 +133,12 @@ def ai_label():
     a.pause(1, 2)
 
 
-def publish():
+def publish(before_tap):
     b = a.wait_for(r'^Veröffentlichen$', 10)
     if not b:
         raise RuntimeError('Veröffentlichen button missing')
     a.pause(1, 3)
+    before_tap()
     a.tap(b)
     # TikTok returns to the feed and uploads in the background; give it time on a mobile connection
     end = time.time() + 300
@@ -152,6 +153,7 @@ def post(upload_json):
     from studio import preflight
     preflight.guard(Path(upload_json).parent, 'tiktok')    # no release check, stopped, rejected or changed: refuse
     spec = json.loads(Path(upload_json).read_text(encoding='utf-8'))
+    preflight.guard_prepared(upload_json, 'tiktok', spec)
     if not spec.get('ready'):
         raise SystemExit('not ready')
     if not a.device():
@@ -163,9 +165,9 @@ def post(upload_json):
         open_tiktok()
         pick_video(dur_text)
         editor_next()
-        caption(spec.get('caption') or spec.get('description') or spec['title'])
+        caption(preflight.posted_text('tiktok', spec))
         ai_label()
-        publish()
+        publish(lambda: preflight.guard_prepared(upload_json, 'tiktok', spec, final=True))
     except Exception:
         a.screenshot(Path(upload_json).parent / 'tiktok_error.png')
         raise

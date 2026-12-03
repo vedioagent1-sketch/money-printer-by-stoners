@@ -98,15 +98,15 @@ def upload(ctx: Ctx, schedule: Callable[[Ctx], str] = publish_time) -> str:
     snap_f = ctx.dir / 'creative_profile.json'
     if snap_f.exists() and (json.loads(snap_f.read_text(encoding='utf-8')).get('payload') or {}).get('qualification_sample'):
         raise Skip('qualification sample for the owner\'s style approval: never published')
-    if ctx.st.get('extra') and not extra_post(ctx.dir):
-        raise Skip('special Short ordered as "create only": stays here for download')
+    from studio import preflight
+    if (why := preflight.create_only_reason(ctx.dir)):
+        raise Skip(why)
     up = read_json(ctx.dir / 'upload.json') or {}
     video = Path(up.get('file') or ctx.dir / 'video.mp4')
     from studio import editorial
     held = editorial.hold_reason(ctx.dir, video, {s['id'] for s in ctx.st.get('pipeline', [])}, ctx.cfg.root)
     if held:
         raise Wait(held)
-    from studio import preflight
     preflight.require(ctx.dir, 'youtube', ctx.cfg, {s['id'] for s in ctx.st.get('pipeline', [])})   # before any side effect
     at = schedule(ctx)
     try:

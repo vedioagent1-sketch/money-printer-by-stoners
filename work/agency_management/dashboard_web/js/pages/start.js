@@ -18,7 +18,7 @@ async function waitJob(id, alive) {
   }
 }
 const ext = (href, text) => h('a', {href, target: '_blank', rel: 'noopener'}, text, ' ↗');
-const row = (ok, text, sub) => h('div', {class: 'check-row'}, h('span', {class: `tick${ok ? ' ok' : ''}`, 'aria-hidden': 'true'}, ok ? '✓' : ''),
+const row = (ok, text, sub) => h('div', {class: 'check-row'}, h('span', {'aria-hidden': 'true'}, ok ? '✅' : '⬜'),
   h('div', null, h('span', {class: 'sr-only'}, ok ? 'Done: ' : 'To do: '), text, sub ? h('div', {class: 'muted small'}, sub) : null));
 
 export function startPage(outlet) {
@@ -144,18 +144,19 @@ export function startPage(outlet) {
       const [sp, spL] = num('Shorts posted per day', a.shorts_per_day, 5);
       const times = h('input', {type: 'text', value: a.short_times.join(', '), 'aria-label': 'Short posting times'});
       const [im, imL] = num('Pictures per comic video (ChatGPT)', a.comic_images || 150, 200);
+      const [clips, clipsL] = num('Codex action clips per comic video (0 = off)', a.comic_clips || 0, 20);
       const appr = h('select', {'aria-label': 'Before posting'}, h('option', {value: 'each'}, 'Wait for my approval (Release center)'),
         h('option', {value: 'auto', ...(a.approve === 'auto' ? {selected: ''} : {})}, 'Post automatically after every check'));
       mount(card, title('How much and when'),
         h('div', {class: 'form-row'}, lpL, spL, h('label', {class: 'field'}, h('span', null, 'Short posting times'), times)),
-        f.comic ? h('div', {class: 'form-row'}, imL) : null,
+        f.comic ? h('div', {class: 'form-row'}, imL, clipsL) : null,
         h('label', {class: 'field'}, h('span', null, 'Before posting'), appr),
-        h('p', {class: 'muted small'}, 'Pictures come from your ChatGPT chat; the factory never draws more than this per video. Motion is made on this computer.'),
+        h('p', {class: 'muted small'}, 'Pictures come from your ChatGPT chat; the factory never draws more than this per video. Codex animation is optional. At 0 or when no clip is available, the factory uses local motion.'),
         h('div', {class: 'actions'}, button('Save', async () => {
           const auto = appr.value === 'auto';
           if (auto && !(await askConfirm('Post automatically? Finished videos that pass every check are posted without asking you. The red "Stop all publishing" button still stops everything.', 'Post automatically', true))) return null;
           return api('/quick/amounts', {long_per_week: +lp.value, shorts_per_day: +sp.value, short_times: times.value.split(/[ ,]+/).filter(Boolean),
-            comic_images: +im.value, comic_clips: 0, approve: appr.value, confirm_auto: auto});
+            comic_images: +im.value, comic_clips: +clips.value, approve: appr.value, confirm_auto: auto});
         }, 'Saving…', true), f.steps[4].done ? next() : null), msg);
     } else if (n === 6) {
       if (!f.comic) {                            // the factory's own test video (unchanged)
@@ -171,6 +172,8 @@ export function startPage(outlet) {
         return;
       }
       const fv = f.first;
+      const floorLink = fv.id ? h('a', {href: '/static/factory-floor.html?job=' + encodeURIComponent(fv.id),
+                                       target: '_blank', rel: 'noopener'}, 'Open Factory Floor ↗') : null;
       if (fv.state === 'none') {
         const topic = h('input', {type: 'text', maxlength: 200, placeholder: 'e.g. The ENTIRE Story of Doctor Doom', 'aria-label': 'Topic of your first video'});
         mount(card, title('First video'), h('p', null, 'Your first comic video: a long video plus a Short per chapter. You watch it here before anything is posted.'),
@@ -184,8 +187,8 @@ export function startPage(outlet) {
       } else if (fv.state === 'ready' || fv.state === 'good') {
         mount(card, title('First video'), h('p', null, h('b', null, fv.title)),
           h('video', {controls: true, preload: 'metadata', playsinline: true, src: fv.video, class: 'preview'}),
-          h('div', {class: 'actions'}, fv.state === 'good' ? next() : button("I watched it, it's good →", () => api('/quick/first-good', {}), 'Saving…', true),
-            h('a', {href: '#/releases'}, 'Open Release center')), msg);
+          h('div', {class: 'actions'}, fv.state === 'good' ? next() : button("I watched it, it's good →", () => api('/quick/first-good', {video_sha256: fv.video_sha256}), 'Saving…', true),
+            h('a', {href: '#/releases'}, 'Open Release center'), floorLink), msg);
       } else {
         const badge = fv.stopping ? ['stopped', 'Stopping…'] : fv.running ? ['working', 'Working'] :
           fv.state === 'failed' ? (fv.held && fv.held.reasons && fv.held.reasons.length ? ['needs', 'Needs you'] : ['stopped', 'Stopped'])
@@ -206,6 +209,11 @@ export function startPage(outlet) {
             fv.timeline.map(t => h('li', {class: t.status === 'running' && fv.stopping ? 'failed' : t.status},
               h('span', {class: 'tick', 'aria-hidden': 'true'}, tick(t.status)),
               h('span', null, t.name, h('span', {class: 'sr-only'}, ` (${t.status})`))))) : null,
+          floorLink,
+          fv.opening_pilot?.status === 'pass' && fv.opening_pilot.url
+            ? h('div', {class: 'callout'}, h('b', null, 'Opening screen passed. '),
+                h('a', {href: fv.opening_pilot.url, target: '_blank', rel: 'noopener'}, 'Watch the factory’s opening test'),
+                ' The full video will still need its own review.') : null,
           fv.held ? heldBox(fv) : fv.wait ? h('div', {class: 'callout'}, fv.wait) : null,
           h('div', {class: 'meta'},
             h('span', null, 'Pictures per video: ', h('b', null, String(fv.budget))),

@@ -202,11 +202,12 @@ def schedule_time(target, now):
     raise RuntimeError(f'schedule shows {cur}, wanted {target}')
 
 
-def publish():
+def publish(before_tap):
     b = a.find(r'^Veröffentlichen$')
     if not b:
         raise RuntimeError('Veröffentlichen button missing')
     a.pause(1, 2)
+    before_tap()
     a.tap(b)
     time.sleep(10)
 
@@ -230,6 +231,10 @@ def schedule_one(vid, up, *, times=None, per_day=None):
     except preflight.Refused as exc:
         raise NotSent(f'not sent: {exc}') from exc
     spec = json.loads(Path(up).read_text(encoding='utf-8'))
+    try:
+        preflight.guard_prepared(up, 'tiktok', spec)
+    except preflight.Refused as exc:
+        raise NotSent(f'not sent: {exc}') from exc
     if not a.device():
         raise RuntimeError('phone not connected (adb)')
     now = phone_now()
@@ -248,7 +253,9 @@ def schedule_one(vid, up, *, times=None, per_day=None):
         a.screenshot(Path(up).parent / 'tiktok_error.png')
         raise NotSent(f'not sent: {e}') from e           # before the final tap: nothing went to TikTok
     try:
-        publish()
+        publish(lambda: preflight.guard_prepared(up, 'tiktok', spec, final=True))
+    except preflight.Refused as exc:
+        raise NotSent(f'not sent: {exc}') from exc
     except Exception:
         a.screenshot(Path(up).parent / 'tiktok_error.png')
         raise

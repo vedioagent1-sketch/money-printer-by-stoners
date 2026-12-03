@@ -191,6 +191,45 @@ def save_amounts(store: Store, cfg, body: dict) -> dict[str, Any]:
 
 
 # ---------------------------------------------------------------- first video (comic style)
+def reviewed_first_binding(store: Store, key: str | None) -> dict[str, str] | None:
+    """A watched comic pilot is tied to this reviewed export and destination, not just its job ID."""
+    from sections.ui.releases import video_hash
+    from studio.preflight import destination
+
+    if not key:
+        return None
+    first = store.read_json(f'channels/{key}/first_video.json')
+    if not isinstance(first, dict) or not isinstance(first.get('id'), str) or not isinstance(first.get('folder'), str):
+        return None
+    try:
+        folder = Path(first['folder']).resolve(strict=True)
+        video = (folder / 'video.mp4').resolve(strict=True)
+        if (not folder.is_relative_to((store.root.parent / 'Daily').resolve()) or folder.name != first['id']
+                or not video.is_relative_to(folder) or not video.is_file()):
+            return None
+        st = _read(folder / 'state.json') or {}
+        report = _read(folder / 'creative_qc.json') or {}
+        if not isinstance(st, dict) or not isinstance(report, dict):
+            return None
+        review = (st.get('stages') or {}).get('review') or {}
+        if review.get('status') != 'done' or (report.get('score') or {}).get('decision') != 'PASS':
+            return None
+        digest, channel = video_hash(video), destination('youtube')
+        if digest != report.get('video_sha256') or not channel:
+            return None
+    except (OSError, TypeError, ValueError, AttributeError):
+        return None
+    return {'job_id': first['id'], 'video_sha256': digest, 'channel': channel}
+
+
+def watched_first_binding(store: Store, key: str | None) -> dict[str, str] | None:
+    binding = reviewed_first_binding(store, key)
+    if not binding:
+        return None
+    return binding if any(p.get('watched') is True and p.get('binding') == binding
+                          for p in store.pilots(key or '')) else None
+
+
 def first_video_status(store: Store, cfg) -> dict[str, Any]:
     """The first comic video: ordered here, made by the engine, watched and approved by the owner."""
     from . import service
@@ -209,8 +248,10 @@ def first_video_status(store: Store, cfg) -> dict[str, Any]:
     done = [i for i in order if (stages.get(i) or {}).get('status') in ('done', 'skipped')]
     cur = next((i for i in order if i not in done), None)
     failed = cur and (stages.get(cur) or {}).get('status') == 'failed'
-    ready = (folder / 'video.mp4').is_file() and 'review' in done
-    watched = any(p.get('ok') and p.get('id') == rec['id'] for p in store.pilots(key))
+    binding = reviewed_first_binding(store, key) if (stages.get('review') or {}).get('status') == 'done' else None
+    ready = binding is not None
+    watched = bool(binding and any(p.get('watched') is True and p.get('binding') == binding for p in store.pilots(key)))
+    needs_fresh_review = (folder / 'video.mp4').is_file() and 'review' in done and not ready
     note = ''
     prog = folder / 'reports' / 'progress.json'
     if cur and prog.is_file():
@@ -225,20 +266,30 @@ def first_video_status(store: Store, cfg) -> dict[str, Any]:
         m = __import__('re').search(r"'note': '([^']*)'", note)       # a finished step's result line: keep its note
         note = m.group(1) if m else ('' if note.startswith('{') else note)
     from sections.ui.reports import stage_name
+    pilot = (_read(folder / 'reports' / 'comic_pilot.json') or {})
+    pilot = pilot if isinstance(pilot, dict) else {}
+    pilot_status = pilot.get('status')
+    pilot_view = ({'status': pilot_status,
+                   'reason': str(pilot.get('reason') or '')[:260],
+                   'url': f"/pilot-opening/{rec['id']}" if pilot_status == 'pass' else ''}
+                  if pilot_status in ('pass', 'hold') else None)
     stopping = bool(cur and (stages.get(cur) or {}).get('status') == 'running'
                     and ((_read(folder / 'reports' / f'{cur}.result.json') or {}).get('stopped')))
-    return {'state': 'good' if watched else 'ready' if ready else 'failed' if failed else 'making', 'id': rec['id'],
+    return {'state': 'good' if watched else 'ready' if ready else 'failed' if (failed or needs_fresh_review) else 'making', 'id': rec['id'],
             'stage_name': stage_name(cur) if cur else '', 'note': note,
             'running': (stages.get(cur) or {}).get('status') == 'running' and not stopping if cur else False,
             'stopping': stopping,
             'timeline': [{'id': i, 'name': stage_name(i), 'status': (stages.get(i) or {}).get('status') or 'pending'}
                          for i in order],
-            'title': st.get('title') or rec.get('topic'), 'stage': cur, 'done': len(done), 'total': len(order),
+            'title': st.get('title') or rec.get('topic'), 'stage': 'review' if needs_fresh_review else cur, 'done': len(done), 'total': len(order),
             # a running step's last error belongs to the attempt before; don't show it as if it were happening now
             'wait': '' if (stages.get(cur) or {}).get('status') == 'running'
                     else (stages.get(cur) or {}).get('wait_reason') or (stages.get(cur) or {}).get('error') or '',
-            'video': f"/preview/{rec['id']}" if ready else '', 'held': _held(folder, cur) if failed else None,
-            'budget': _picture_budget(cfg)}
+            'video': f"/preview/{rec['id']}" if ready else '', 'video_sha256': binding['video_sha256'] if binding else '',
+            'held': (_held(folder, cur) if failed else
+                     {'redo': 'review', 'reasons': ['The exact current export has no passing review.'], 'score': None, 'redraw': []}
+                     if needs_fresh_review else None),
+            'budget': _picture_budget(cfg), 'opening_pilot': pilot_view, 'stale_review': needs_fresh_review}
 
 
 def _read(path: Path) -> dict | None:
@@ -335,7 +386,9 @@ def first_video_redo(store: Store, cfg) -> dict[str, Any]:
     folder = Path(store.read_json(f'channels/{service.active(store)}/first_video.json')['folder'])
     v = Video(folder)
     try:
-        if st['held']['redo'] == st['stage']:
+        if st.get('stale_review'):
+            runner.rerun_from(v, 'review')
+        elif st['held']['redo'] == st['stage']:
             runner.reset_for_retry(v)
         else:
             runner.rerun_from(v, st['held']['redo'])
@@ -358,17 +411,17 @@ def order_first_video(store: Store, cfg, topic: str) -> dict[str, Any]:
     return first_video_status(store, cfg)
 
 
-def first_video_good(store: Store, cfg) -> dict[str, Any]:
-    """The owner watched the first comic video and says it is good: it counts as the channel's watched test video."""
+def first_video_good(store: Store, cfg, expected_video_sha256: str = '') -> dict[str, Any]:
+    """Record the owner's decision for exactly the reviewed export shown in the browser."""
     from . import service
-    st = first_video_status(store, cfg)
-    if st['state'] != 'ready':
-        raise ValueError('the first video is not ready to watch yet')
     import datetime as dt
     key = service.active(store)
-    store.write_json(f"channels/{key}/pilots/{st['id']}/pilot.json",
-                     {'id': st['id'], 'ok': True, 'kind': 'comic_story', 'watched': True,
-                      'at': dt.datetime.now().isoformat(timespec='seconds')})
+    binding = reviewed_first_binding(store, key)
+    if not binding or binding['video_sha256'] != expected_video_sha256:
+        raise ValueError('This video or its review changed. Reload and watch the current export before approving.')
+    store.write_json(f"channels/{key}/pilots/{binding['job_id']}/pilot.json",
+                     {'id': binding['job_id'], 'ok': True, 'kind': 'comic_story', 'watched': True,
+                      'binding': binding, 'at': dt.datetime.now().isoformat(timespec='seconds')})
     return first_video_status(store, cfg)
 
 

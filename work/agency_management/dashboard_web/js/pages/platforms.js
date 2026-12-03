@@ -17,8 +17,8 @@ export function platformsPage(outlet) {
   const radios = (name, options, value, disabled, onchange) => h('div', {class: 'radios', role: 'radiogroup'},
     options.map(([v, t]) => h('label', {class: 'radio'}, h('input', {type: 'radio', name, value: String(v), checked: String(v) === String(value),
       disabled, onchange: () => onchange(v)}), ' ', t)));
-  const number = (label, value, max, disabled, onchange) => h('label', {class: 'field'}, h('span', null, `${label} (0–${max})`),
-    h('input', {type: 'number', min: 0, max, value, disabled, onchange: e => onchange(Math.max(0, Math.min(max, +e.target.value || 0)))}));
+  const number = (label, value, max, disabled, onchange, min = 0) => h('label', {class: 'field'}, h('span', null, `${label} (${min}–${max})`),
+    h('input', {type: 'number', min, max, value, disabled, onchange: e => onchange(Math.max(min, Math.min(max, +e.target.value || min)))}));
   const times = (label, list, disabled, onchange) => h('label', {class: 'field'}, h('span', null, label),
     h('input', {type: 'text', value: list.join(', '), disabled, placeholder: 'e.g. 12:00, 18:00',
       onchange: e => onchange(e.target.value.split(/[,\s]+/).filter(Boolean).map(x => (x.length === 4 ? '0' + x : x)))}));
@@ -66,7 +66,10 @@ export function platformsPage(outlet) {
             number('Posted per day', p.per_day, cap.per_day, poff, v => set('per_day', v)),
             times('Posting times (phone time)', p.times, poff, v => { const next = copy(); next[n].times = v; next[n].per_day = Math.min(v.length, cap.per_day); save(next); })),
           'comic_images' in p ? h('div', {class: 'form-row'},
-            number('Pictures per comic video (ChatGPT)', p.comic_images, 200, off, v => set('comic_images', v))) : null,
+            number('Pictures per comic video (ChatGPT)', p.comic_images, 200, off, v => set('comic_images', v)),
+            number('Codex action clips per comic video (0 = off)', p.comic_clips, 20, off, v => set('comic_clips', v)),
+            number('Simultaneous ChatGPT pictures', p.comic_picture_concurrency, 5, off,
+              v => set('comic_picture_concurrency', v), 1)) : null,
           h('p', {class: 'muted small'}, queueLine(n === 'youtube' ? d.queue[n].shorts : d.queue[n])));
       }));
   }

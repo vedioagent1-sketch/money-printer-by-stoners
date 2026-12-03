@@ -165,7 +165,7 @@ def post(parts: list[str], body: dict, store: Store | None = None) -> dict:
                     pics = body.get('pictures')
                     f.first_video_remake(store, f._cfg(), int(pics) if pics not in (None, '') else None)
                 else:
-                    f.first_video_good(store, f._cfg())
+                    f.first_video_good(store, f._cfg(), str(body.get('video_sha256', ''))[:64])
             else:
                 raise ApiError('not found', 404)
         except (ValueError, PlanError) as exc:

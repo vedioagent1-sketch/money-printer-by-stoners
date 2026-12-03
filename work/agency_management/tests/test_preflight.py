@@ -230,7 +230,8 @@ def test_tiktok_schedule_marks_failures_before_the_final_tap(monkeypatch, tmp_pa
     import tiktok_schedule as ts
     up = tmp_path / 'upload.json'
     save(up, {'file': str(tmp_path / 'video.mp4'), 'title': 'T', 'description': 'Text #tag'})
-    monkeypatch.setattr('studio.preflight.guard', lambda folder, platform: None)   # the guard: test_release_safety.py
+    monkeypatch.setattr('studio.preflight.guard', lambda folder, platform: None)
+    monkeypatch.setattr('studio.preflight.guard_prepared', lambda *a, **kw: None)
     monkeypatch.setattr(ts.a, 'device', lambda: 'phone')
     monkeypatch.setattr(ts.a, 'screenshot', lambda *_: None)
     monkeypatch.setattr(ts, 'phone_now', lambda: __import__('datetime').datetime(2099, 12, 30, 12))
@@ -244,7 +245,7 @@ def test_tiktok_schedule_marks_failures_before_the_final_tap(monkeypatch, tmp_pa
     with pytest.raises(ts.NotSent, match='^not sent: caption came out wrong'):
         ts.schedule_one('S1', up, times=['18:00'], per_day=1)
     monkeypatch.setattr(ts, 'caption', lambda _text: None)
-    def tap_failed():
+    def tap_failed(_before_tap):
         raise RuntimeError('Veröffentlichen button missing')
     monkeypatch.setattr(ts, 'publish', tap_failed)
     with pytest.raises(RuntimeError) as info:                          # at the final tap: outcome unclear

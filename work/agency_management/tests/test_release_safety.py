@@ -449,3 +449,105 @@ def test_concurrent_platform_saves_do_not_collide(studio):
         t.join()
     assert errors == [] and platforms.load(cfg)['youtube']['approve'] in ('auto', 'each')
     assert not list(platforms.path(cfg).parent.glob('*.tmp'))
+
+
+@pytest.mark.parametrize('change, message', [
+    ('stop', 'emergency stop'), ('revoke', 'waiting for your approval'),
+    ('mode', 'waiting for your approval'), ('post', 'posting is paused'),
+    ('package', 'package_sha256 changed'), ('launch', 'not launched'),
+])
+def test_final_guard_reads_live_policy_and_prepared_package(studio, tmp_path, monkeypatch, change, message):
+    cfg, _ = studio()
+    folder = tmp_path / 'video'
+    folder.mkdir()
+    (folder / 'video.mp4').write_bytes(b'export')
+    save(folder / 'upload.json', {'title': 'T #Shorts', 'description': 'Description', 'tags': ['first']})
+    prepared = json.loads((folder / 'upload.json').read_text())
+    monkeypatch.setattr(preflight, 'problems', lambda *_: [])
+    if change in ('revoke', 'post', 'package'):
+        preflight.approve(folder, 'youtube')
+    else:
+        platforms.save(cfg, {'youtube': {'approve': 'auto'}}, confirm_auto=True)
+    preflight.require(folder, 'youtube', cfg)
+    preflight.guard_prepared(folder / 'upload.json', 'youtube', prepared)
+    if change == 'stop':
+        preflight.stop(cfg)
+    elif change == 'revoke':
+        preflight.revoke(folder, 'youtube')
+    elif change == 'mode':
+        platforms.save(cfg, {'youtube': {'approve': 'each'}})
+    elif change == 'post':
+        platforms.save(cfg, {'youtube': {'post': False}})
+    elif change == 'package':
+        save(folder / 'upload.json', {**prepared, 'tags': ['changed']})
+    elif change == 'launch':
+        (cfg.root / 'onboarding').mkdir()
+        save(cfg.root / 'onboarding' / 'active.json', {'key': 'test'})
+    with pytest.raises(preflight.Refused, match=message):
+        preflight.guard_prepared(folder / 'upload.json', 'youtube', prepared, final=True)
+
+
+def test_child_and_its_tiktok_copy_inherit_parent_create_only(studio, monkeypatch):
+    from tests.conftest import add_job
+    cfg, _ = studio()
+    parent = add_job(cfg, 'L1', fmt='long', post=True)
+    child = add_job(cfg, 'S1', parent='L1', parent_dir=str(parent))
+    copy = cfg.root / 'TikTok' / 'S1_DE'
+    copy.mkdir(parents=True)
+    save(copy / 'state.json', {'src': str(child.parent / 'jobs' / 'S1.json')})
+    for folder in (child, copy):
+        folder.mkdir(exist_ok=True)
+        (folder / 'video.mp4').write_bytes(b'export')
+    monkeypatch.setattr(preflight, 'problems', lambda *_: [])
+    platforms.save(cfg, {p: {'approve': 'auto'} for p in ('youtube', 'tiktok')}, confirm_auto=True)
+    preflight.require(child, 'youtube', cfg)
+    preflight.require(copy, 'tiktok', cfg)
+    add_job(cfg, 'L1', fmt='long', post=False)
+    for folder, platform in ((child, 'youtube'), (copy, 'tiktok')):
+        with pytest.raises(preflight.Refused, match='create only'):
+            preflight.guard(folder, platform)
+        with pytest.raises(Wait, match='create only'):
+            preflight.require(folder, platform, cfg)
+    assert 'create only' in preflight.create_only_reason(parent)
+    (child.parent / 'jobs' / 'L1.json').unlink()
+    assert 'cannot be verified' in preflight.create_only_reason(child)
+
+
+def test_tiktok_final_tap_does_not_run_after_stop_or_revoke(studio, monkeypatch, tmp_path):
+    import tiktok_schedule as ts
+    cfg, _ = studio()
+    up = tmp_path / 'upload.json'
+    spec = {'title': 'T', 'description': 'D #tag'}
+    save(up, spec)
+    (tmp_path / 'video.mp4').write_bytes(b'export')
+    monkeypatch.setattr(preflight, 'problems', lambda *_: [])
+    preflight.approve(tmp_path, 'tiktok')
+    preflight.require(tmp_path, 'tiktok', cfg)
+    monkeypatch.setattr(ts.a, 'find', lambda *_: object())
+    monkeypatch.setattr(ts.a, 'pause', lambda *_: preflight.revoke(tmp_path, 'tiktok'))
+    monkeypatch.setattr(ts.a, 'tap', lambda *_: pytest.fail('must not tap after revocation'))
+    with pytest.raises(preflight.Refused, match='waiting for your approval'):
+        ts.publish(lambda: preflight.guard_prepared(up, 'tiktok', spec, final=True))
+
+
+@pytest.mark.parametrize('text,clear', [
+    ('Copyright check complete\nNo issues found', True),
+    ('Checking your content\nNo issues found', False),
+    ('Copyright check complete\nCopyright claim', False),
+    ('Copyright check complete\nNo issues found\nStill checking your content', False),
+])
+def test_youtube_rights_require_positive_clearance(monkeypatch, text, clear):
+    import importlib
+    import sys
+    from types import SimpleNamespace
+    monkeypatch.setitem(sys.modules, 'config', SimpleNamespace(CHANNEL='test-channel', CFG={}, require=lambda: None))
+    monkeypatch.delitem(sys.modules, 'youtube_upload', raising=False)
+    mod = importlib.import_module('youtube_upload')
+    try:
+        if clear:
+            mod._require_clear_copyright(text)
+        else:
+            with pytest.raises(RuntimeError, match='copyright checks'):
+                mod._require_clear_copyright(text)
+    finally:
+        sys.modules.pop('youtube_upload', None)

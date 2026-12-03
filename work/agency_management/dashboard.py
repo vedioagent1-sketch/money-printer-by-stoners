@@ -192,6 +192,18 @@ class H(ReadRoutes, OrderRoutes, OnboardingRoutes, MediaRoutes, BaseHTTPRequestH
                 if self.session is not None:
                     return self._redirect(303, '/')
                 return self._static('login.html')
+            if path.startswith('/pilot-opening/'):
+                from sections.ui import releases
+                from studio import comic_pilot
+
+                candidate = section_video_folder(path.rsplit('/', 1)[1])
+                if candidate is None:
+                    raise HttpError(404, 'opening proof not found')
+                folder, _ = releases.resolve(releases.ref_of(candidate))
+                script = jload(folder / 'script.json') or {}
+                if not isinstance(script, dict) or not comic_pilot.enabled(script) or not comic_pilot.valid_pass(folder, script):
+                    raise HttpError(404, 'the current job has no qualified opening proof')
+                return self.preview(folder, folder / comic_pilot.VIDEO)
             if path.startswith('/static/'):
                 return self._static(path[len('/static/'):])
             if path in ('/', '/index.html'):
@@ -204,6 +216,13 @@ class H(ReadRoutes, OrderRoutes, OnboardingRoutes, MediaRoutes, BaseHTTPRequestH
                     return self.send_json(200, json_ok(cc.operation(path.rsplit('/', 1)[1])))
                 return self.send_json(200, json_ok({'/api/v2/capabilities': cc.capabilities, '/api/v2/catalog': cc.catalog,
                                                     '/api/v2/hardware': cc.hardware}[path]()))
+            if path in ('/api/v2/production-floor', '/api/v2/production-floor/image'):
+                from urllib.parse import parse_qs, urlsplit
+                from sections.ui import production_floor
+                query = {k: v[0] for k, v in parse_qs(urlsplit(self.path).query).items()}
+                if path.endswith('/image'):
+                    return self._bytes(200, production_floor.image(query.get('job'), query.get('key')), 'image/jpeg')
+                return self.send_json(200, json_ok(production_floor.snapshot(query.get('job'))))
             if path == '/api/v2/render-profile':
                 from sections.ui import engine_center as ec
                 return self.send_json(200, json_ok(ec.render_profile()))

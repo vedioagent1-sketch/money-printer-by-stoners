@@ -188,3 +188,11 @@ def test_a_banned_trailer_shot_is_not_used_again(tmp_path, monkeypatch):
     trailers.assign({'format': 'short', 'subject': 'F'}, {'beats': [{'text': 'A'}]}, beats, tmp_path, 'ff',
                     banned=['/x/pro_s1/trailer/trailer_01_90.mp4'])
     assert beats[0]['clip'].endswith('_200.mp4')
+
+
+def test_picture_concurrency_is_configurable_and_bounded():
+    assert platforms.validate({})['youtube']['comic_picture_concurrency'] == 4
+    assert platforms.validate({'youtube': {'comic_picture_concurrency': 5}})['youtube']['comic_picture_concurrency'] == 5
+    for invalid in (0, 6, True, '4'):
+        with pytest.raises(ValueError, match='simultaneous ChatGPT pictures'):
+            platforms.validate({'youtube': {'comic_picture_concurrency': invalid}})
