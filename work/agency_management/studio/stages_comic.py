@@ -678,8 +678,8 @@ def art(ctx: Ctx, *, opening_budget=None) -> str:
     unsent = [k for k in missing if BROWSER_DOWN.search(str((receipts['pictures'].get(k) or {}).get('why') or ''))
               and not (receipts['pictures'].get(k) or {}).get('chat')]
     if unsent:                       # never sent (the browser could not be reached): try again later, never carry on
-        raise RuntimeError(f"the browser could not be reached for {len(unsent)} picture(s) ({', '.join(unsent[:8])}); "
-                           'nothing was sent - the art step will try again')
+        raise Wait(f"paused: ChatGPT/the browser could not be reached for {len(unsent)} picture(s) "
+                   f"({', '.join(unsent[:8])}); nothing was sent - drawing continues by itself when it is back")
     for c in sc['chapters']:
         if all(k in missing for k in c['art']):
             raise Hold(f"chapter {c['id']} has no picture ({', '.join(c['art'])} failed) - raise the budget or edit "
@@ -1139,9 +1139,10 @@ def _sharpen_briefs(ctx: Ctx, sc: dict, plan: dict, keys: list[str]) -> None:
                 'fixes that rejection.\n' + lines + '\nReturn JSON {"<key>": {"ok": true|false, "prompt": "the new '
                 'brief for ok=false, one paragraph", "why": "short reason"}}.',
                 problems, model=ai_model(), effort='low', timeout=15 * 60)
-        except Exception as exc:                 # noqa: BLE001 - recorded; the picture check still looks at the result
-            _status(ctx, f'brief check unavailable ({str(exc)[:120]}); drawing from the planned briefs')
-            return
+        except Exception as exc:                 # noqa: BLE001 - never spend pictures on unchecked briefs
+            _status(ctx, f'brief check unavailable ({str(exc)[:120]}); paused until the AI answers again')
+            raise Wait(f'paused: the picture brief check is unavailable ({str(exc)[:160]}) - no picture is drawn '
+                       'from an unchecked brief; continues by itself when Claude or Codex answers again') from exc
         done = read_json(path) or {}
         for k in batch:
             res = answer[k]
@@ -1154,7 +1155,7 @@ def _check_pictures(ctx: Ctx, sc: dict, plan: dict, keys: list[str]) -> dict[str
     """Every drawn picture is looked at once, right after drawing (the final review only samples ~36 frames, so it
     found flaws a few at a time): drawn-in lettering, a picture that does not show its sentence, or a beat that does
     not read. Returns {key: redraw note} for pictures to redraw - each key at most PICTURE_CHECK_TRIES times. A picture
-    is checked again only when it changed. An unavailable checker never blocks the art step."""
+    is checked again only when it changed. An unavailable checker stops the art step for a later retry."""
     path = ctx.dir / 'art' / PICTURE_CHECK
     state = read_json(path) or {}
     seen, redrawn = state.get('checked') or {}, set(state.get('redrawn') or [])
@@ -1183,9 +1184,10 @@ def _check_pictures(ctx: Ctx, sc: dict, plan: dict, keys: list[str]) -> dict[str
                 '{"<key>": {"ok": true|false, "problem": "text|mismatch|unclear or empty", "fix": "for ok=false: one '
                 'sentence telling the illustrator what to draw instead, keeping the same story beat and no lettering"}}.',
                 problems, model=ai_model(), effort='low', tools=('Read',), tools_required=True, timeout=15 * 60)
-        except Exception as exc:                 # noqa: BLE001 - recorded; the final review still checks the video
-            _status(ctx, f'picture check unavailable ({str(exc)[:120]}); the final review still checks the video')
-            break
+        except Exception as exc:                 # noqa: BLE001 - never render unchecked pictures; checks done are kept
+            _status(ctx, f'picture check unavailable ({str(exc)[:120]}); paused until the AI answers again')
+            raise Wait(f'paused: the picture check is unavailable ({str(exc)[:160]}) - continues by itself when '
+                       'Claude or Codex answers again (pictures already checked are kept)') from exc
         for k in batch:
             res = answer[k]
             seen[k] = _sha(inbox / f'{k}.png')
@@ -1408,7 +1410,8 @@ def _edit_findings(rv: dict, edit: dict) -> None:
         for i, (sev, what) in enumerate(found)]
 
 
-BROWSER_DOWN = re.compile(r'session start failed|connection pool|Connection refused|timed out|URLError', re.I)
+BROWSER_DOWN = re.compile(r'session start failed|connection pool|Connection refused|timed out|URLError|'
+                          r'composer did not load|Network is unreachable|name resolution', re.I)
 
 
 def _repair_review(ctx: Ctx, rv: dict) -> tuple[str, str] | None:

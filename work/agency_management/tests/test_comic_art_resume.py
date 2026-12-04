@@ -470,3 +470,19 @@ def test_a_flagged_picture_is_still_redrawn_after_the_art_step_stopped(tmp_path,
     ctx = SimpleNamespace(dir=tmp_path, stage={'id': 'art'})
     monkeypatch.setattr(comic, '_ask', Mock(side_effect=AssertionError('already checked')))
     assert comic._check_pictures(ctx, {'chapters': []}, {'scenes': {}}, ['Q2']) == {'Q2': 'text: blank cover'}
+
+
+def test_unchecked_briefs_and_pictures_are_never_used_the_art_step_pauses(tmp_path, monkeypatch):
+    (tmp_path / 'art/inbox').mkdir(parents=True)
+    picture(tmp_path / 'art/inbox/Q2.png')
+    ctx = SimpleNamespace(dir=tmp_path, stage={'id': 'art'})
+    sc = {'chapters': [{'id': 'c1', 'title': 'Books', 'art': ['Q2'], 'text': 'He writes.', 'cues': {'Q2': 'writes'}}]}
+    monkeypatch.setattr(comic, '_ask', Mock(side_effect=RuntimeError('AI call failed')))
+    with pytest.raises(Wait, match='brief check is unavailable'):
+        comic._sharpen_briefs(ctx, sc, {'scenes': {'Q2': {'prompt': 'a book'}}}, ['Q2'])
+    with pytest.raises(Wait, match='picture check is unavailable'):
+        comic._check_pictures(ctx, sc, {'scenes': {'Q2': {'prompt': 'a book'}}}, ['Q2'])
+
+
+def test_a_picture_chatgpt_never_received_is_tried_again():
+    assert comic.BROWSER_DOWN.search('ChatGPT was not ready: the composer did not load; no picture request was sent')
