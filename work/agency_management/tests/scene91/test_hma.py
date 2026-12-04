@@ -384,7 +384,14 @@ def test_a_brief_99_c_excursion_reduces_the_workload_and_the_batch_completes(ws,
 
 @needs_cgroup
 def test_a_single_reading_at_100_c_stops_the_hma_batch(ws, tmp_path, monkeypatch):
-    _cool(monkeypatch, spike=lambda t: 100.0 if 1.5 <= t < 1.55 else 55.0)
+    fired = []
+
+    def once(t):   # exactly one 100 C reading, whichever reader comes first after 1.5 s (a time window can be missed)
+        if t >= 1.5 and not fired:
+            fired.append(t)
+            return 100.0
+        return 55.0
+    _cool(monkeypatch, spike=once)
     out = parallel.render_batch(_scenes(tmp_path, 10), 'preview', ws, SMALL)
     assert not out['complete'] and out['stopped'].startswith('overheat')
     assert out['emergency']['emergency_reading_at_fault'] == 100.0                  # the monitor's own record
