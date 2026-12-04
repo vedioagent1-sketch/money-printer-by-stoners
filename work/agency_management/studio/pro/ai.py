@@ -10,6 +10,7 @@ from ..limits import is_limit, raise_if_limit
 
 HAIKU = 'claude-haiku-5-5'
 SONNET = 'claude-sonnet-5-5'
+OPUS = 'claude-opus-5-5'          # the final review: a different, stronger model than the checks before it
 
 
 def _json(text):
@@ -52,20 +53,23 @@ def owner_writers():
 
 
 CODEX_TOOLS = {'WebSearch', 'WebFetch', 'Read'}
+CODEX_MAX_IMAGES = 40
 _IMAGE = re.compile(r'((?:[A-Z]:[/\\]|/)[^\s,;"\']+\.(?:jpe?g|png|webp))', re.I)
 
 
 def codex_with_tools(codex, tools, prompt):
     """Codex as a stand-in for Claude on calls that need tools (owner, 3 Dec 2026: the factory also runs without
     Claude): web search with `codex --search`, and the pictures a prompt names attached with `-i` (Codex cannot
-    open an image file by itself). Any other tool: Codex cannot answer, None."""
+    open an image file by itself). Any other tool, or more pictures than it attaches: Codex cannot answer, None."""
     if not codex or not set(tools) <= CODEX_TOOLS:
         return None
     cmd = list(codex)
     if {'WebSearch', 'WebFetch'} & set(tools):
         cmd.insert(1, '--search')                  # a top-level flag: codex --search exec ...
     if 'Read' in tools:
-        imgs = [m for m in dict.fromkeys(_IMAGE.findall(prompt)) if os.path.isfile(m)][:40]
+        imgs = [m for m in dict.fromkeys(_IMAGE.findall(prompt)) if os.path.isfile(m)]
+        if len(imgs) > CODEX_MAX_IMAGES:           # it would judge a hidden sample (the final review shows every
+            return None                            # picture): such a call waits for Claude, never answers half-blind
         at = len(cmd) - 1                          # before the final '-' (prompt on stdin)
         for img in imgs:
             cmd[at:at] = ['-i', img]

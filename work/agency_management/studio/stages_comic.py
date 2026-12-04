@@ -675,7 +675,11 @@ def art(ctx: Ctx, *, opening_budget=None) -> str:
     ensure_sheet()
     bulk = True
     keys = list(dict.fromkeys(k for c in sc['chapters'] for k in c['art']))
-    draw_many(keys)
+    # Pictures never drawn come first (the video needs every one), then redraws the check left pending (the art
+    # step stopped in between), worst flaw first - if the allowance runs out, the mildest flaws keep the old picture.
+    pending_fix = (read_json(ctx.dir / 'art' / PICTURE_CHECK) or {}).get('pending') or {}
+    redraws = [k for k in most_serious_first({k: str(v) for k, v in pending_fix.items() if k in keys})]
+    draw_many([k for k in keys if k not in redraws] + redraws)
     opening = {t[0] for t in (read_json(ctx.dir / comic_pilot.REPORT) or {}).get('timeline') or []}
     check_on = callable(getattr(ctx.cfg, 'on', None)) and ctx.cfg.on('picture_check')
     fixes = _check_pictures(ctx, sc, plan, [k for k in keys if k not in opening and (inbox / f'{k}.png').is_file()]
@@ -691,7 +695,7 @@ def art(ctx: Ctx, *, opening_budget=None) -> str:
         redraw['notes'] = {**(redraw.get('notes') or {}), **fixes}
         write_json(ctx.dir / 'art' / 'redraw.json', redraw)
         _status(ctx, f"picture check: redrawing {', '.join(fixes)}")
-        draw_many(list(fixes))
+        draw_many(most_serious_first(fixes))   # a short allowance goes to the worst flaws
         done = read_json(ctx.dir / 'art' / PICTURE_CHECK) or {}
         done['pending'] = {k: v for k, v in fixes.items() if not (inbox / f'{k}.png').is_file()}
         write_json(ctx.dir / 'art' / PICTURE_CHECK, done)
@@ -1079,13 +1083,21 @@ def render(ctx: Ctx) -> str:
 
 # ------------------------------------------------------------------ review
 def _frames(video: Path, out: Path, every: float, max_n: int = 36,
-            timestamps: dict[Path, str] | None = None) -> list[Path]:
+            timestamps: dict[Path, str] | None = None, at: list[float] | None = None) -> list[Path]:
+    """Frames of the export: at the given times (at most max_n, evenly thinned), else evenly every `every` s."""
     out.mkdir(parents=True, exist_ok=True)
-    dur = measure(video)['duration']
-    n = max(1, min(max_n, int(dur / every)))
+    for old in out.glob('f*.jpg'):
+        old.unlink(missing_ok=True)
+    if at:
+        step = max(1.0, len(at) / max_n)
+        times = [at[int(i * step)] for i in range(min(max_n, len(at)))]
+    else:
+        dur = measure(video)['duration']
+        n = max(1, min(max_n, int(dur / every)))
+        times = [(i + 0.5) * dur / n for i in range(n)]
     files = []
-    for i in range(n):
-        t = f'{(i + 0.5) * dur / n:.2f}'
+    for i, sec in enumerate(times):
+        t = f'{sec:.2f}'
         f = out / f'f{i:03d}.jpg'
         f.unlink(missing_ok=True)
         subprocess.run(['ffmpeg', '-nostdin', '-v', 'error', '-y', '-ss', t, '-i', str(video), '-frames:v', '1',
@@ -1197,6 +1209,16 @@ def _sharpen_briefs(ctx: Ctx, sc: dict, plan: dict, keys: list[str]) -> None:
             done[k] = {'sig': sig(k), 'ok': res['ok'], 'why': str(res.get('why') or '')[:300], 'at': now_iso(),
                        **({'prompt': str(res['prompt']).strip()[:1500]} if not res['ok'] else {})}
         write_json(path, done)
+
+
+SEVERITY = {'text': 0, 'mismatch': 1, 'unclear': 2}   # lettering and wrong scenes fail a review; unclear costs a point
+
+
+def most_serious_first(fixes: dict[str, str]) -> list[str]:
+    """Redraw order when pictures may run out: drawn-in text, then a picture that shows the wrong thing, then an
+    unclear beat; story order within each kind. A note of unknown kind counts as serious."""
+    order = list(fixes)
+    return sorted(order, key=lambda k: (SEVERITY.get(fixes[k].split(':', 1)[0].strip().lower(), 0), order.index(k)))
 
 
 def _check_pictures(ctx: Ctx, sc: dict, plan: dict, keys: list[str]) -> dict[str, str]:
@@ -1438,11 +1460,33 @@ def _review_opening(ctx):
         raise Hold('Opening creative review held bulk artwork: ' + '; '.join(result.get('findings') or [])[:400])
 
 
+def measured_editing(edit: dict) -> int | None:
+    """Editing rating (1-5) from the measured edit against the reference channels: every measure within reference 5,
+    one outside 4, two or more 3; a bouncing still or frozen shots 3 at most. None when nothing was measured."""
+    ref = edit.get('verdict') or {}
+    if not ref:
+        return None
+    off = [k for k, v in ref.items() if v != 'ok']
+    rating = 5 if not off else 4 if len(off) == 1 else 3
+    if {'same_picture_run', 'frozen_share'} & set(off):
+        rating = min(rating, 3)
+    return rating
+
+
 def _edit_findings(rv: dict, edit: dict) -> None:
     """Measured edit faults the reviewer cannot judge from sampled frames (skill judge-video): a picture shown in
     too many cuts in a row (the "bouncing still") or frozen shots cap editing at 3; too few different pictures is
-    reported (it is the owner's picture budget, not an editing fault)."""
+    reported (it is the owner's picture budget, not an editing fault). The editing rating is the lower of the
+    reviewer's (visible variety) and the measured one (pacing, holds, motion) - stills never judge motion."""
     ref = edit.get('verdict') or {}
+    measured = measured_editing(edit)
+    r = rv['ratings'].get('editing') or {}
+    if measured is not None and measured < 5 and isinstance(r.get('rating'), (int, float)):
+        seen = r['rating']
+        r['rating'] = min(seen, measured)
+        off = ', '.join(k for k, v in ref.items() if v != 'ok') or 'none'
+        r['note'] = (r.get('note') or '') + (f' [variety seen in the frames: {seen}; measured pacing and motion: '
+                                             f'{measured} (outside reference: {off}); editing = the lower]')
     found = []
     if ref.get('same_picture_run', 'ok') != 'ok':
         found.append(('medium', f"the same picture is shown in {edit['same_picture_run']} cuts in a row (reference: at "
@@ -1467,6 +1511,35 @@ BROWSER_DOWN = re.compile(r'session start failed|connection pool|Connection refu
                           r'composer did not load|Network is unreachable|name resolution', re.I)
 
 
+REVIEW_MAX_FRAMES = 160      # the final review sees every picture of a long video (one frame each)
+
+
+def _timeline(ctx: Ctx) -> list[tuple[float, float, str]]:
+    """(start s, end s, picture key) of every shot in the exported video. The renderer concatenates frame-rounded
+    clips, collapsing gaps in the planned timings; review timestamps refer to that concatenated video."""
+    shots = (read_json(ctx.dir / 'storyboard.json') or {})
+    shots = shots.get('shots') if isinstance(shots, dict) else shots
+    _lib()
+    from ffrender import FPS, shot_frames
+    timeline, end = [], 0
+    for shot in sorted((s for s in shots or [] if isinstance(s, dict) and 'start' in s), key=lambda s: s['start']):
+        start = end
+        end += shot_frames(shot)
+        timeline.append((start / FPS, end / FPS, Path(str(shot.get('src') or '')).stem))
+    return timeline
+
+
+def _picture_times(ctx: Ctx) -> list[float]:
+    """One moment per distinct picture (the middle of its first shot), in video order."""
+    seen: set[str] = set()
+    out = []
+    for start, end, key in _timeline(ctx):
+        if key and key not in seen:
+            seen.add(key)
+            out.append(round((start + end) / 2, 2))
+    return out
+
+
 def _repair_review(ctx: Ctx, rv: dict) -> tuple[str, str] | None:
     """After a full-video review hold: the pictures the reviewer named (picture or on-picture text problems, medium or
     worse) are set aside and redrawn with its note as the correction, then the video is rendered and reviewed again.
@@ -1477,19 +1550,7 @@ def _repair_review(ctx: Ctx, rv: dict) -> tuple[str, str] | None:
     rounds = int(state.get('rounds') or 0)
     if rounds >= REVIEW_FIX_ROUNDS:
         return None
-    shots = (read_json(ctx.dir / 'storyboard.json') or {})
-    shots = shots.get('shots') if isinstance(shots, dict) else shots
-    _lib()
-    from ffrender import FPS, shot_frames
-
-    # The renderer concatenates frame-rounded clips, collapsing any gaps in
-    # the planned timings. Review timestamps refer to that concatenated video.
-    timeline = []
-    end = 0
-    for shot in sorted((s for s in shots or [] if isinstance(s, dict)), key=lambda s: s['start']):
-        start = end
-        end += shot_frames(shot)
-        timeline.append((start / FPS, end / FPS, Path(str(shot.get('src') or '')).stem))
+    timeline = _timeline(ctx)
     opening = {t[0] for t in (read_json(ctx.dir / comic_pilot.REPORT) or {}).get('timeline') or []}
     scenes = (read_json(ctx.dir / 'art_plan.json') or {}).get('scenes') or {}
     fixes: dict[str, str] = {}
@@ -1531,7 +1592,9 @@ def review(ctx: Ctx) -> str:
     edit = judge.measure(ctx.dir / 'video.mp4')          # the edit measured against the reference channels
     write_json(ctx.dir / 'reports' / 'edit_measure.json', {**edit, 'reference': judge.REFERENCE, 'at': now_iso()})
     timestamps: dict[Path, str] = {}
-    frames = _frames(ctx.dir / 'video.mp4', ctx.dir / 'reports' / 'review-frames', every=12, timestamps=timestamps)
+    at = _picture_times(ctx)                  # every picture once (the middle of its first shot), not a sample
+    frames = _frames(ctx.dir / 'video.mp4', ctx.dir / 'reports' / 'review-frames', every=12, timestamps=timestamps,
+                     at=at or None, max_n=REVIEW_MAX_FRAMES if at else 36)
     subtitles = ctx.dir / 'subtitles.srt'
     if subtitles.is_file():
         narration = ('Use these timed narration cues to match each frame timestamp to the spoken story beat. '
@@ -1542,7 +1605,9 @@ def review(ctx: Ctx) -> str:
               f'(Read each file): {", ".join(f"{f} at {timestamps[f]}s" for f in frames)}\n{narration}\n'
               '\nRate 0-5 (5 = excellent): story, visual_storytelling (pictures match the narration, consistent '
               'characters, no wrong person/object in a scene), factual_integrity (no claim beyond the narration), '
-              'editing (variety, pacing), captions. ON-SCREEN TEXT RULES for this long video (the house style, like '
+              'editing (visual variety you can see: settings, compositions and shot sizes across the frames; cut timing, '
+              'pacing and motion are measured from the video file and scored separately, so never lower this rating '
+              'because still frames cannot show motion), captions. ON-SCREEN TEXT RULES for this long video (the house style, like '
               'the reference channels Rover Explains and Born in Lore): the video title card at the start and a chapter '
               'title card plus occasional accurate factual labels for dates, places or names are intended graphics. '
               'Check their accuracy. Lettering drawn into an illustration (such as invented bylines on a book) is '
@@ -1557,8 +1622,9 @@ def review(ctx: Ctx) -> str:
               '"defects": [{"id": "d1", "severity": "critical|high|medium|low", "root_cause": "script|asset|crop|'
               'motion|graphic|captions|voice|audio", "start": seconds, "note": ".."}], '
               '"hard_gates": {"misleading_imagery": false, "factual_contradiction": false}}')
-    rv = _ask(prompt, cq.validate, model=ai.SONNET, effort='medium', tools=('Read',), tools_required=True,
-              timeout=20 * 60)
+    # a different, stronger model than the brief and picture checks (Sonnet): its blind spots are not theirs
+    rv = _ask(prompt, cq.validate, model=ai.OPUS, effort='medium', tools=('Read',), tools_required=True,
+              timeout=40 * 60)
     _edit_findings(rv, edit)
     qc = read_json(ctx.dir / 'qc.json') or {}
     rubric = profiles.PROFILES[PROFILE]['creative_rubric']

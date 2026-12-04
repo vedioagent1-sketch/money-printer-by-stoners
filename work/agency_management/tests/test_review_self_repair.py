@@ -8,6 +8,7 @@ import pytest
 from sections.pictures import provenance
 from sections.review import creative_v2
 from studio import stages_comic as C, workers
+from studio.pro import ai as C_ai
 from studio.state import create, read_json, write_json
 
 
@@ -80,18 +81,19 @@ def test_full_review_routes_invented_book_credits_to_the_sampled_art(tmp_path, m
 
     def extract(args, **kwargs):
         frame = Path(args[-1])
-        if frame.name != 'f005.jpg':
+        if frame.name != 'f000.jpg':               # a frame that could not be taken is left out
             frame.write_text(args[args.index('-ss') + 1])
 
     monkeypatch.setattr(C.subprocess, 'run', extract)
     note = 'Invented byline on the book. Show the same book with a text-free cover.'
 
     def assess(prompt, validate, **kwargs):
-        frame = tmp_path / 'reports' / 'review-frames' / 'f006.jpg'
+        assert kwargs['model'] == C_ai.OPUS        # the final review is not the model that drew up and checked
+        frame = tmp_path / 'reports' / 'review-frames' / 'f001.jpg'   # one frame per picture: A2 mid-shot
         timestamp = frame.read_text()
         assert f'{frame} at {timestamp}s' in prompt
         assert '00:01:17,000 --> 00:01:20,000\nWritten by Ed Brubaker.' in prompt
-        assert 'f005.jpg' not in prompt
+        assert timestamp == '86.50' and 'f000.jpg' not in prompt
         assert 'an asset defect' in prompt and 'text-free' in prompt
         assert 'timestamp verbatim as the numeric start' in prompt
         result = {'ratings': {k: {'rating': 4} for k in creative_v2.DIMENSIONS},
