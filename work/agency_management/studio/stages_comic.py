@@ -629,6 +629,13 @@ def art(ctx: Ctx, *, opening_budget=None) -> str:
     bulk = True
     keys = list(dict.fromkeys(k for c in sc['chapters'] for k in c['art']))
     draw_many(keys)
+    for k in keys:                   # a picture set aside for a redraw that could not be made keeps its old version
+        if not (inbox / f'{k}.png').is_file() and str((receipts['pictures'].get(k) or {}).get('why') or '').startswith(
+                'picture budget used'):
+            old = sorted((ctx.dir / 'art' / 'replaced').glob(f'{k}-*-{k}.png'))
+            if old:
+                shutil.copy2(old[-1], inbox / f'{k}.png')
+                _status(ctx, f'{k}: no picture budget left for the redraw - the earlier version is used again')
     missing = [k for k in keys if not (inbox / f'{k}.png').is_file()]
     unsent = [k for k in missing if BROWSER_DOWN.search(str((receipts['pictures'].get(k) or {}).get('why') or ''))
               and not (receipts['pictures'].get(k) or {}).get('chat')]

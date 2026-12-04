@@ -358,3 +358,24 @@ def test_other_browser_errors_are_not_retried(monkeypatch):
     with pytest.raises(RuntimeError, match='took over'):
         image._fill_prompt(n, 7, PROMPT)
     assert composer.call_count == 1
+
+
+def test_a_set_aside_picture_with_no_budget_left_keeps_its_earlier_version(tmp_path, monkeypatch):
+    (tmp_path / 'art/inbox').mkdir(parents=True)
+    (tmp_path / 'art/raw').mkdir()
+    (tmp_path / 'art/replaced').mkdir()
+    for key in ('sheet', 'Q1'):
+        picture(tmp_path / 'art/inbox' / f'{key}.png')
+        write_json(tmp_path / 'art/raw' / f'20261203-{key}.json', {'sent': True})
+    picture(tmp_path / 'art/replaced/Q2-videoreview2-20261204-162127-Q2.png')
+    write_json(tmp_path / 'art_plan.json', {'cast': [{'name': 'VICTOR', 'look': 'wears a blue coat'}],
+                                            'scenes': {'Q1': {'prompt': 'one'}, 'Q2': {'prompt': 'two'}}})
+    write_json(tmp_path / 'script.json', {'chapters': [{'id': 'opening', 'art': ['Q1', 'Q2']}]})
+    ctx = SimpleNamespace(dir=tmp_path, stage={'id': 'art'}, cfg=SimpleNamespace(studio_dir=tmp_path))
+    monkeypatch.setattr(comic, '_budget', lambda _: {'images': 2, 'clips': 3})
+    monkeypatch.setattr(comic, '_tidy_chats', lambda _: None)
+    monkeypatch.setattr(image, 'recover_pending', lambda *a: None)
+    monkeypatch.setattr(image, 'draw', Mock(side_effect=AssertionError('over budget')))
+    assert comic.art(ctx) == '2/2 pictures'                     # never a gap the neighbours have to cover
+    assert (tmp_path / 'art/inbox/Q2.png').read_bytes() == (
+        tmp_path / 'art/replaced/Q2-videoreview2-20261204-162127-Q2.png').read_bytes()
