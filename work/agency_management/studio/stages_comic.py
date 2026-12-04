@@ -85,8 +85,13 @@ def _budget(ctx: Ctx) -> dict[str, int]:
     """The owner's budget per comic video: Platform settings > YouTube (pictures, animation clips)."""
     from studio import platforms
     yt = platforms.load(ctx.cfg)['youtube']
-    return {'images': int(yt.get('comic_images') or 0), 'clips': int(yt.get('comic_clips') or 0),
-            'picture_concurrency': yt['comic_picture_concurrency']}
+    # the owner can grant one video extra pictures (art/extra_pictures.json) without raising every video's budget
+    extra = read_json(Path(ctx.dir) / 'art' / EXTRA_PICTURES) or {} if getattr(ctx, 'dir', None) else {}
+    return {'images': int(yt.get('comic_images') or 0) + max(0, int(extra.get('images') or 0)),
+            'clips': int(yt.get('comic_clips') or 0), 'picture_concurrency': yt['comic_picture_concurrency']}
+
+
+EXTRA_PICTURES = 'extra_pictures.json'
 
 
 def _status(ctx: Ctx, note: str) -> None:
@@ -629,6 +634,23 @@ def art(ctx: Ctx, *, opening_budget=None) -> str:
     bulk = True
     keys = list(dict.fromkeys(k for c in sc['chapters'] for k in c['art']))
     draw_many(keys)
+    opening = {t[0] for t in (read_json(ctx.dir / comic_pilot.REPORT) or {}).get('timeline') or []}
+    check_on = callable(getattr(ctx.cfg, 'on', None)) and ctx.cfg.on('picture_check')
+    fixes = _check_pictures(ctx, sc, plan, [k for k in keys if k not in opening and (inbox / f'{k}.png').is_file()]
+                            ) if check_on else {}
+    if fixes:                        # every picture checked once before the render: all flaws found in one round
+        _set_aside(ctx.dir, list(fixes), 'picturecheck')
+        redraw = read_json(ctx.dir / 'art' / 'redraw.json') or {}
+        redraw['keys'] = sorted(set(redraw.get('keys') or []) | set(fixes))
+        redraw['notes'] = {**(redraw.get('notes') or {}), **fixes}
+        write_json(ctx.dir / 'art' / 'redraw.json', redraw)
+        _status(ctx, f"picture check: redrawing {', '.join(fixes)}")
+        draw_many(list(fixes))
+        done = read_json(ctx.dir / 'art' / PICTURE_CHECK) or {}       # a redrawn picture is not checked again
+        done['pending'] = {}
+        done['checked'] = {**(done.get('checked') or {}), **{k: _sha(inbox / f'{k}.png') for k in fixes
+                                                             if (inbox / f'{k}.png').is_file()}}
+        write_json(ctx.dir / 'art' / PICTURE_CHECK, done)
     for k in keys:                   # a picture set aside for a redraw that could not be made keeps its old version
         if not (inbox / f'{k}.png').is_file() and str((receipts['pictures'].get(k) or {}).get('why') or '').startswith(
                 'picture budget used'):
@@ -1028,6 +1050,76 @@ def _set_aside(folder: Path, keys: list[str], reason: str) -> None:
         write_json(attempts_path, sorted(set(attempts) - set(keys)))   # a new picture needs its own clip
 
 
+PICTURE_CHECK = 'picture_check.json'
+PICTURE_CHECK_BATCH = 12
+
+
+def _sentence_for(sc: dict, key: str) -> str:
+    """The narration sentence a picture illustrates (its cue's sentence), else its chapter's title."""
+    for ch in sc.get('chapters') or []:
+        if key in (ch.get('art') or []):
+            cue = str((ch.get('cues') or {}).get(key) or '').lower()
+            for sent in re.split(r'(?<=[.!?])\s+', ch.get('text') or ''):
+                if cue and cue in sent.lower():
+                    return sent.strip()
+            return str(ch.get('title') or '')
+    return ''
+
+
+def _check_pictures(ctx: Ctx, sc: dict, plan: dict, keys: list[str]) -> dict[str, str]:
+    """Every drawn picture is looked at once, right after drawing (the final review only samples ~36 frames, so it
+    found flaws a few at a time): drawn-in lettering, a picture that does not show its sentence, or a beat that does
+    not read. Returns {key: redraw note} for pictures to redraw - each key at most once by this check. A picture is
+    checked again only when it changed. An unavailable checker never blocks the art step."""
+    path = ctx.dir / 'art' / PICTURE_CHECK
+    state = read_json(path) or {}
+    seen, redrawn = state.get('checked') or {}, set(state.get('redrawn') or [])
+    inbox = ctx.dir / 'art' / 'inbox'
+    todo = [k for k in keys if seen.get(k) != _sha(inbox / f'{k}.png')]
+    # flagged earlier but not yet redrawn (the art step stopped in between): still to redraw
+    fixes: dict[str, str] = {k: v for k, v in (state.get('pending') or {}).items() if k in keys and isinstance(v, str)}
+    for i in range(0, len(todo), PICTURE_CHECK_BATCH):
+        batch = todo[i:i + PICTURE_CHECK_BATCH]
+        _status(ctx, f'picture check: {i + len(batch)}/{len(todo)} pictures')
+        lines = '\n'.join(f'- {k}: picture {inbox / f"{k}.png"}; narration: "{_sentence_for(sc, k)[:240]}"; planned shot: '
+                          f'"{str((plan["scenes"].get(k) or {}).get("prompt") or "")[:240]}"' for k in batch)
+
+        def problems(answer, batch=batch):
+            if (not isinstance(answer, dict) or set(answer) != set(batch)
+                    or any(not isinstance(v, dict) or not isinstance(v.get('ok'), bool) for v in answer.values())):
+                return [f'answer every key {batch} with {{"ok": true|false, "problem": "...", "fix": "..."}}']
+            return []
+        try:
+            answer = _ask(
+                'Read every image below. Each is one illustration of a narrated YouTube video, with the sentence it '
+                'illustrates. Mark ok=false only for: (1) TEXT - any readable lettering drawn into the picture: words, '
+                'names, titles, dates, numbers, signs, bylines or fake handwriting (blank pages, spines and labels are '
+                'fine; the video adds its own text graphics); (2) MISMATCH - a viewer would not connect the picture with '
+                'its sentence (wrong person, action or object); (3) UNCLEAR - the story beat the sentence names cannot be '
+                'read at a glance. Style, small details and camera angle are fine.\n' + lines + '\nReturn JSON '
+                '{"<key>": {"ok": true|false, "problem": "text|mismatch|unclear or empty", "fix": "for ok=false: one '
+                'sentence telling the illustrator what to draw instead, keeping the same story beat and no lettering"}}.',
+                problems, model=ai_model(), effort='low', tools=('Read',), tools_required=True, timeout=15 * 60)
+        except Exception as exc:                 # noqa: BLE001 - recorded; the final review still checks the video
+            _status(ctx, f'picture check unavailable ({str(exc)[:120]}); the final review still checks the video')
+            break
+        for k in batch:
+            res = answer[k]
+            seen[k] = _sha(inbox / f'{k}.png')
+            if not res['ok'] and k not in redrawn and str(res.get('fix') or '').strip():
+                fixes[k] = f"{res.get('problem') or 'problem'}: {str(res['fix']).strip()[:400]}"
+                redrawn.add(k)
+        write_json(path, {'checked': seen, 'redrawn': sorted(redrawn), 'pending': fixes,
+                          'last': {**(state.get('last') or {}), **{k: answer[k] for k in batch}}, 'at': now_iso()})
+        state = read_json(path) or {}
+    return fixes
+
+
+def ai_model() -> str:
+    from studio.pro import ai
+    return ai.SONNET
+
+
 def _likeness(folder: Path, cast: dict[str, list[str]]) -> dict[str, dict]:
     """AI check: does each picture show its named characters as the character sheet does? {key: {match, why}}"""
     from studio.pro import ai
@@ -1247,6 +1339,17 @@ def _repair_review(ctx: Ctx, rv: dict) -> tuple[str, str] | None:
         return None
     shots = (read_json(ctx.dir / 'storyboard.json') or {})
     shots = shots.get('shots') if isinstance(shots, dict) else shots
+    _lib()
+    from ffrender import FPS, shot_frames
+
+    # The renderer concatenates frame-rounded clips, collapsing any gaps in
+    # the planned timings. Review timestamps refer to that concatenated video.
+    timeline = []
+    end = 0
+    for shot in sorted((s for s in shots or [] if isinstance(s, dict)), key=lambda s: s['start']):
+        start = end
+        end += shot_frames(shot)
+        timeline.append((start / FPS, end / FPS, Path(str(shot.get('src') or '')).stem))
     opening = {t[0] for t in (read_json(ctx.dir / comic_pilot.REPORT) or {}).get('timeline') or []}
     scenes = (read_json(ctx.dir / 'art_plan.json') or {}).get('scenes') or {}
     fixes: dict[str, str] = {}
@@ -1258,8 +1361,7 @@ def _repair_review(ctx: Ctx, rv: dict) -> tuple[str, str] | None:
             at = float(d.get('start'))
         except (TypeError, ValueError):
             continue
-        hit = next((sh for sh in shots or [] if isinstance(sh, dict) and sh.get('start', 0) <= at < sh.get('end', 0)), None)
-        key = Path(str((hit or {}).get('src') or '')).stem
+        key = next((key for start, end, key in timeline if start <= at < end), '')
         if key in scenes and key not in opening and key not in fixes:
             fixes[key] = str(d['note']).strip()[:400]
     if not fixes:
@@ -1290,9 +1392,14 @@ def review(ctx: Ctx) -> str:
     write_json(ctx.dir / 'reports' / 'edit_measure.json', {**edit, 'reference': judge.REFERENCE, 'at': now_iso()})
     timestamps: dict[Path, str] = {}
     frames = _frames(ctx.dir / 'video.mp4', ctx.dir / 'reports' / 'review-frames', every=12, timestamps=timestamps)
+    subtitles = ctx.dir / 'subtitles.srt'
+    if subtitles.is_file():
+        narration = ('Use these timed narration cues to match each frame timestamp to the spoken story beat. '
+                     'These cues are from the separate subtitle file.\n' + subtitles.read_text(encoding='utf-8'))
+    else:
+        narration = 'Narration by chapter:\n' + '\n'.join(f"{c['title']}: {c['text']}" for c in sc['chapters'])
     prompt = (f'You review an illustrated YouTube video "{sc["title"]}" before it is published. Look at these frames '
-              f'(Read each file): {", ".join(f"{f} at {timestamps[f]}s" for f in frames)}\nIts narration (chapters): '
-              + ' | '.join(f"{c['title']}: {c['text'][:300]}" for c in sc['chapters']) +
+              f'(Read each file): {", ".join(f"{f} at {timestamps[f]}s" for f in frames)}\n{narration}\n'
               '\nRate 0-5 (5 = excellent): story, visual_storytelling (pictures match the narration, consistent '
               'characters, no wrong person/object in a scene), factual_integrity (no claim beyond the narration), '
               'editing (variety, pacing), captions. ON-SCREEN TEXT RULES for this long video (the house style, like '

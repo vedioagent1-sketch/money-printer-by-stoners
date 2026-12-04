@@ -11,7 +11,7 @@ DEFAULT = HERE / 'studio.json'
 DEFAULTS = {
     'root': 'outputs', 'tiktok_root': 'outputs/TikTok', 'reserve_root': 'outputs/Reserve',
     'legacy_log': 'work/agency_management/Factory_Log.jsonl',
-    'switches': {'publish': True, 'tiktok': True, 'tiktok_post': True, 'writer': True, 'mechanic': False, 'self_fix': True},
+    'switches': {'publish': True, 'tiktok': True, 'tiktok_post': True, 'writer': True, 'mechanic': False, 'self_fix': True, 'picture_check': True},
     'tiktok_flag': '', 'write_hour': 20, 'tick_seconds': 60, 'retry_backoff_minutes': 5, 'limit_wait_minutes': 60,
     'max_extra_posts': 3, 'days_back': 1, 'foreign_locks': [], 'mechanic': {'model': 'claude-haiku-5-5', 'effort': 'low'},
     'pipeline': str(HERE / 'pipeline.json'),

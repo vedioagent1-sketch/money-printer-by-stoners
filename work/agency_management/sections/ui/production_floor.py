@@ -9,7 +9,7 @@ import json
 import re
 from urllib.parse import urlencode
 
-from . import context, releases, reports
+from . import context, floor_insights, releases, reports
 from .http import HttpError
 from .shared import jload
 
@@ -228,12 +228,13 @@ def snapshot(job: str | None = None) -> dict[str, Any]:
     message = (f'{decision}: {score.get("total")}/100' if decision in ('PASS', 'HOLD', 'REVISE')
                and rv.get('status') in ('done', 'failed')
                and isinstance(score.get('total'), (int, float)) else '')
-    return {'job': {'id': folder.name, 'title': str(state.get('title') or folder.name)[:160],
+    return {'job': {'id': folder.name, 'ref': ref, 'title': str(state.get('title') or folder.name)[:160],
                     'status': state.get('status') or 'pending', 'stage': stage,
                     'stage_status': cur.get('status') or 'pending', 'stage_note': stage_note, 'artwork': artwork,
                     'artwork_total': len(files), 'render': _progress(folder, stages),
                     'review': {'status': rv.get('status') or 'pending', 'message': message},
-                    'timeline': _timeline(folder)}}
+                    'timeline': _timeline(folder),
+                    'insights': floor_insights.build(folder, context.current().root / '_studio', state)}}
 
 
 @lru_cache(maxsize=80)
@@ -258,6 +259,11 @@ def image(job: object, key: object) -> bytes:
     if inbox is None:
         raise HttpError(404, 'picture not ready')
     p = inbox / (key + '.png')
+    if not p.is_file():                  # set aside for a redraw: show the previous version until the new one lands
+        old = sorted((folder / 'art' / 'replaced').glob(f'{key}-*-{key}.png'))
+        replaced = (folder / 'art' / 'replaced').resolve() if old else None
+        if old and old[-1].resolve().is_relative_to(replaced):
+            inbox, p = replaced, old[-1]
     try:
         st = p.stat()
         if p.is_symlink() or not p.resolve().is_relative_to(inbox) or not 32 < st.st_size <= 32 << 20:

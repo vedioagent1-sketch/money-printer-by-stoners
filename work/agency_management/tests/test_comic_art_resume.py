@@ -379,3 +379,56 @@ def test_a_set_aside_picture_with_no_budget_left_keeps_its_earlier_version(tmp_p
     assert comic.art(ctx) == '2/2 pictures'                     # never a gap the neighbours have to cover
     assert (tmp_path / 'art/inbox/Q2.png').read_bytes() == (
         tmp_path / 'art/replaced/Q2-videoreview2-20261204-162127-Q2.png').read_bytes()
+
+
+def test_every_picture_is_checked_once_and_a_flawed_one_redrawn_once(tmp_path, monkeypatch):
+    (tmp_path / 'art/inbox').mkdir(parents=True)
+    (tmp_path / 'art/raw').mkdir()
+    for key in ('sheet', 'Q1', 'Q2'):
+        picture(tmp_path / 'art/inbox' / f'{key}.png')
+        write_json(tmp_path / 'art/raw' / f'20261203-{key}.json', {'sent': True})
+    write_json(tmp_path / 'art_plan.json', {'cast': [{'name': 'VICTOR', 'look': 'wears a blue coat'}],
+                                            'scenes': {'Q1': {'prompt': 'one'}, 'Q2': {'prompt': 'a book'}}})
+    write_json(tmp_path / 'script.json', {'chapters': [{'id': 'c1', 'title': 'Books', 'art': ['Q1', 'Q2'],
+                                                        'text': 'Doom rises. He writes a book.',
+                                                        'cues': {'Q1': 'Doom rises', 'Q2': 'writes a book'}}]})
+    ctx = SimpleNamespace(dir=tmp_path, stage={'id': 'art'},
+                          cfg=SimpleNamespace(studio_dir=tmp_path, on=lambda name: name == 'picture_check'))
+    monkeypatch.setattr(comic, '_budget', lambda _: {'images': 10, 'clips': 3})
+    monkeypatch.setattr(comic, '_tidy_chats', lambda _: None)
+    monkeypatch.setattr(comic, '_sheet_strips', lambda *a: {})
+    monkeypatch.setattr(image, 'recover_pending', lambda *a: None)
+    asked = []
+
+    def ask(prompt, check, **kw):
+        keys = [k for k in ('Q1', 'Q2') if f'- {k}:' in prompt]
+        asked.append(keys)
+        assert 'narration: "He writes a book."' in prompt or 'Q2' not in keys
+        answer = {k: {'ok': k != 'Q2', 'problem': 'text', 'fix': 'Draw the book with a blank cover.'} for k in keys}
+        assert check(answer) == []
+        return answer
+    monkeypatch.setattr(comic, '_ask', ask)
+    sent = []
+
+    def draw(ep, key, text, refs, **kw):
+        sent.append((key, text))
+        Image.new('RGB', (64, 40), (200, 10, 10)).save(Path(ep) / 'art/inbox' / f'{key}.png')
+        return {'images': [{'file': f'inbox/{key}.png'}], 'error': '', 'chat': URL, 'refused': False,
+                'limit': False, 'waiting': False}
+    monkeypatch.setattr(image, 'draw', draw)
+    assert comic.art(ctx) == '2/2 pictures'
+    assert [k for k, _ in sent] == ['Q2'] and 'blank cover' in sent[0][1]          # one redraw, with the fix note
+    assert list((tmp_path / 'art/replaced').glob('Q2-picturecheck-*'))           # the old one kept, not deleted
+    assert asked == [['Q1', 'Q2']]
+    asked.clear()
+    assert comic.art(ctx) == '2/2 pictures' and asked == [] and len(sent) == 1   # unchanged pictures: no new check
+
+
+def test_a_flagged_picture_is_still_redrawn_after_the_art_step_stopped(tmp_path, monkeypatch):
+    (tmp_path / 'art/inbox').mkdir(parents=True)
+    picture(tmp_path / 'art/inbox/Q2.png')
+    write_json(tmp_path / 'art' / comic.PICTURE_CHECK, {'checked': {'Q2': comic._sha(tmp_path / 'art/inbox/Q2.png')},
+                                                       'redrawn': ['Q2'], 'pending': {'Q2': 'text: blank cover'}})
+    ctx = SimpleNamespace(dir=tmp_path, stage={'id': 'art'})
+    monkeypatch.setattr(comic, '_ask', Mock(side_effect=AssertionError('already checked')))
+    assert comic._check_pictures(ctx, {'chapters': []}, {'scenes': {}}, ['Q2']) == {'Q2': 'text: blank cover'}

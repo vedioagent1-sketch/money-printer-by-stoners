@@ -574,3 +574,14 @@ def test_art_prompts_only_reference_style_images_when_attached(cfg, tmp_path, mo
             assert 'written description' in text
     assert 'attached CHARACTER REFERENCE' in by_key['A1'][0] and len(by_key['A1'][1]) == len(expected) + 1
     assert 'No recurring characters' in by_key['A2'][0] and by_key['A2'][1] == expected
+
+
+def test_one_video_can_get_extra_pictures_without_changing_the_others(tmp_path, cfg):
+    from types import SimpleNamespace
+    one, other = tmp_path / 'one', tmp_path / 'other'
+    (one / 'art').mkdir(parents=True)
+    other.mkdir()
+    base = C._budget(SimpleNamespace(dir=other, cfg=cfg))['images']
+    write_json(one / 'art' / C.EXTRA_PICTURES, {'images': 30, 'by': 'owner'})
+    assert C._budget(SimpleNamespace(dir=one, cfg=cfg))['images'] == base + 30
+    assert C._budget(SimpleNamespace(dir=other, cfg=cfg))['images'] == base

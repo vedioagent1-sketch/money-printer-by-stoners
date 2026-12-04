@@ -99,3 +99,57 @@ def test_timeline_shows_holds_self_repairs_and_fixes_newest_first(tmp_path):
     assert tl[2]['text'] == 'Render stopped: a picture holds 11.1 s'
     assert 'A72' in tl[3]['text'] and 'secret' not in tl[3]['text']
     assert '/home/' not in tl[1]['text'] and tl[4]['text'] == 'Art stopped'
+
+
+def test_floor_shows_fixes_reviews_picture_check_allowance_health_names_and_activity(tmp_path, monkeypatch):
+    ws = context.Workspace(tmp_path/'config', 'test', tmp_path, tmp_path/'TikTok', True)
+    monkeypatch.setattr(context, 'current', lambda: ws)
+    folder = ws.daily/'2026-12-04'/'L20261204_1'
+    (folder/'art/inbox').mkdir(parents=True)
+    (folder/'art/raw').mkdir()
+    (folder/'reports').mkdir()
+    Image.new('RGB', (64, 40), 'purple').save(folder/'art/inbox/A1.png')
+    write_json(folder/'state.json', {'title': 'Doom', 'status': 'running', 'pipeline': [{'id': 'art'}],
+                                    'stages': {'art': {'status': 'running'}}})
+    (folder/'reports/art.log').write_text('drawing the character sheet\npicture check: 12/121 pictures\n')
+    write_json(folder/'script.json', {'spoken': {'Latveria': 'lat-VEER-ee-uh'},
+                                      'chapters': [{'text': 'Latveria and Mephisto.', 'art': ['A1']}]})
+    write_json(folder/'storyboard.json', {'shots': [{'src': str(folder/'art/inbox/A1.png'), 'start': 0, 'end': 9}]})
+    write_json(folder/'review.json', [{'at': '2026-12-04T17:25:39', 'total': 73.0, 'decision': 'HOLD',
+                                       'defects': [{'severity': 'high', 'root_cause': 'asset', 'start': 2,
+                                                    'note': f'Fake byline drawn in {folder}/x.png'}]}])
+    write_json(folder/'art/picture_check.json', {'checked': {'A1': 'x'}, 'redrawn': ['A1'],
+                                                  'last': {'A1': {'ok': False, 'problem': 'text', 'fix': 'blank cover'}}})
+    write_json(folder/'art/extra_pictures.json', {'images': 30})
+    write_json(folder/'art/review_repair.json', {'rounds': 2})
+    write_json(folder/'art_receipts.json', {'pictures': {}, 'budget': 200})
+    write_json(folder/'art/raw/20261204-172000-A1.json', {'key': 'A1', 'sent': False,
+                                                          'error': 'mcp session start failed: connection pool'})
+    studio = tmp_path/'_studio'
+    (studio/'selffix').mkdir(parents=True)
+    write_json(studio/'selffix/2026-12-04T155536.json', {
+        'video': 'L20261204_1', 'stage': 'review', 'agent': 'codex', 'result': 'fixed', 'started': '2026-12-04T15:55:36',
+        'why': 'frames now carry their time', 'error': 'HELD: creative review REVISE (70.0/100): x', 'files': ['a', 'b'],
+        'answers': ["[claude] You've hit your weekly limit", '[codex] FIXED: frames now carry their time'],
+        'tests_before': {'passed': 1373}, 'tests_after': {'passed': 1374}})
+    (studio/'usage.jsonl').write_text(
+        '{"at": "2026-12-04T17:24:38", "host": "claude", "video": "L20261204_1", "stage": "review", "ok": false}\n'
+        '{"at": "2026-12-04T17:25:36", "host": "codex", "video": "L20261204_1", "stage": "review", "ok": true, '
+        '"ms": 58000, "fallback": "claude -> codex: You\'ve hit your weekly limit"}\n')
+    ins = pf.snapshot('L20261204_1')['job']['insights']
+    assert ins['fixes'][0]['result'] == 'fixed' and ins['fixes'][0]['claude_limit'] and ins['fixes'][0]['tests_after'] == 1374
+    assert ins['reviews'][-1]['defects'][0]['key'] == 'A1'
+    assert [x['score'] for x in ins['scores']] == [70.0, 73.0]
+    assert ins['picture_check']['items']['A1']['problem'] == 'text' and ins['picture_check']['redrawn'] == ['A1']
+    assert ins['allowance'] == {'used': 0, 'limit': 200, 'extra': 30, 'repair_rounds': 2, 'repair_max': 2}
+    assert ins['health']['browser']['ok'] is False and 'limit' in ins['health']['claude']['note']
+    assert ins['health']['codex']['ok'] is True
+    assert {'name': 'Latveria', 'say': 'lat-VEER-ee-uh', 'source': 'script'} in ins['names']
+    assert any(n['name'] == 'Mephisto' and n['source'] == 'your list' for n in ins['names'])
+    act = ins['activity']
+    assert act['stage'] == 'art' and act['live'][-1] == {'text': 'picture check: 12/121 pictures', 'kind': 'check'}
+    texts = [e['text'] for e in act['events']]
+    assert 'Claude out of its limit → Codex answered for review' in texts[0] or any('→ Codex answered' in t for t in texts)
+    assert not any(t.startswith('Claude failed for review') for t in texts)          # folded into the takeover line
+    assert any('not sent' in t for t in texts) and any(t.startswith('Self-fix (codex) fixed') for t in texts)
+    assert str(tmp_path) not in str(ins)

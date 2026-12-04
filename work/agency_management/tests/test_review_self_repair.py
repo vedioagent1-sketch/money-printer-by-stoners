@@ -66,7 +66,9 @@ def test_full_review_routes_invented_book_credits_to_the_sampled_art(tmp_path, m
     for key in ('A1', 'A2'):
         (inbox / f'{key}.png').write_bytes(b'picture')
     write_json(tmp_path / 'script.json', {'title': 'Doom', 'chapters': [
-        {'title': 'Books of Doom', 'text': 'Written by Ed Brubaker.'}]})
+        {'title': 'Books of Doom', 'text': 'Earlier narration. ' * 20 + 'Written by Ed Brubaker.'}]})
+    (tmp_path / 'subtitles.srt').write_text(
+        '1\n00:01:17,000 --> 00:01:20,000\nWritten by Ed Brubaker.\n')
     write_json(tmp_path / 'qc.json', {'pass': True})
     write_json(tmp_path / 'art_plan.json', {'scenes': {'A1': {}, 'A2': {}}})
     write_json(tmp_path / 'storyboard.json', {'shots': [
@@ -88,6 +90,7 @@ def test_full_review_routes_invented_book_credits_to_the_sampled_art(tmp_path, m
         frame = tmp_path / 'reports' / 'review-frames' / 'f006.jpg'
         timestamp = frame.read_text()
         assert f'{frame} at {timestamp}s' in prompt
+        assert '00:01:17,000 --> 00:01:20,000\nWritten by Ed Brubaker.' in prompt
         assert 'f005.jpg' not in prompt
         assert 'an asset defect' in prompt and 'text-free' in prompt
         assert 'timestamp verbatim as the numeric start' in prompt
@@ -103,3 +106,23 @@ def test_full_review_routes_invented_book_credits_to_the_sampled_art(tmp_path, m
     assert (inbox / 'A1.png').is_file()
     assert not (inbox / 'A2.png').exists()
     assert read_json(tmp_path / 'art' / 'redraw.json')['notes'] == {'A2': note}
+
+
+def test_review_repair_targets_picture_on_concatenated_video_timeline(tmp_path):
+    inbox = tmp_path / 'art/inbox'
+    inbox.mkdir(parents=True)
+    for key in ('A1', 'A2', 'A3'):
+        (inbox / f'{key}.png').write_bytes(b'picture')
+    write_json(tmp_path / 'art_plan.json', {'scenes': {key: {} for key in ('A1', 'A2', 'A3')}})
+    # A short beat was skipped, so concatenation brings A3 forward to 4.0s.
+    write_json(tmp_path / 'storyboard.json', {'shots': [
+        {'src': str(inbox / 'A1.png'), 'start': 0, 'end': 2},
+        {'src': str(inbox / 'A2.png'), 'start': 2.4, 'end': 4.4},
+        {'src': str(inbox / 'A3.png'), 'start': 4.4, 'end': 6.4},
+    ]})
+    defects = [{'severity': 'high', 'root_cause': 'asset', 'start': 4.2,
+                'note': 'Invented title on the reprint cover.'}]
+
+    assert C._repair_review(SimpleNamespace(dir=tmp_path), {'defects': defects})[0] == 'art'
+    assert (inbox / 'A2.png').is_file()
+    assert not (inbox / 'A3.png').exists()

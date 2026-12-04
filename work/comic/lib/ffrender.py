@@ -76,11 +76,15 @@ def ts(t):
 
 
 # ------------------------------------------------------------------ pictures
+def shot_frames(shot):
+    return max(1, round(max(0.2, shot['end'] - shot['start']) * FPS))
+
+
 def shot_clip(shot, layout, tmp, i):
     """One shot as a silent 30 fps clip of exactly its duration."""
     W, H = SIZES[layout]
     dur = max(0.2, shot['end'] - shot['start'])
-    n = max(1, round(dur * FPS))
+    n = shot_frames(shot)
     out = tmp / f'shot{i:04d}.mp4'
     src = Path(shot['src'])
     move = shot.get('move', 'in')

@@ -1,4 +1,5 @@
 import {get} from '../core/api.js';
+import {renderInsights} from './floor-insights.js';
 
 const el = id => document.getElementById(id);
 const token = /^[A-Za-z0-9_-]{1,120}$/;
@@ -232,6 +233,7 @@ function process(job) {
   refreshThumbs(snapshot);
   renderDesk(render, rStage, review);
   renderTimeline(job?.timeline);
+  renderInsights(job);
   const summary = !job ? 'No production is currently available.' :
     (readable(job.stage_note) || readable(review.message) || (render.active === true ? 'Render desk: ' + (human(render.phase) || 'processing') + '.' :
       stage ? human(stage) + ' · ' + shortStatus(state) : shortStatus(job.status)));

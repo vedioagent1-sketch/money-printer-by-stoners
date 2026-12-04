@@ -214,11 +214,11 @@ def test_factory_floor_displays_only_reported_progress(site, page):
     page.get_by_text('Factory Floor test job', exact=True).wait_for()
     page.get_by_text('1 picture saved', exact=True).wait_for()
     page.get_by_text('Detailed progress not reported', exact=False).wait_for()
-    assert page.locator('progress').get_attribute('value') is None
+    assert page.locator('#progress').get_attribute('value') is None
     write_json(report, {'phase': 'shots', 'started': 'expected-attempt', 'done': 2, 'total': 10, 'shot': 3, 'layout': 'long'})
     page.get_by_role('button', name='↻ Refresh').click()
     page.get_by_text('2 / 10 reported', exact=False).wait_for()
-    assert page.locator('progress').get_attribute('value') == '2'
+    assert page.locator('#progress').get_attribute('value') == '2'
     motion = page.get_by_role('button', name='Pause motion')
     motion.click()
     assert page.get_by_role('button', name='Resume motion').get_attribute('aria-pressed') == 'true'
