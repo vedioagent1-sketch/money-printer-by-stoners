@@ -88,11 +88,30 @@ def _agent_cmd() -> tuple[str, list[str]] | None:
         bins = binaries()
     except Exception:                       # noqa: BLE001 - no writer CLI known: no self-fix
         bins = {'claude': shutil.which('claude'), 'codex': shutil.which('codex')}
-    if bins.get('claude'):
-        return 'claude', [bins['claude']]
-    if bins.get('codex'):
-        return 'codex', [bins['codex']]
-    return None
+    found = _agents(bins)
+    return found[0] if found else None
+
+
+def _agents(bins: dict | None = None) -> list[tuple[str, list[str]]]:
+    """Every installed writer, Claude first: when one is out of its limit the next one is asked."""
+    if bins is None:
+        try:
+            from sections.platform.paths import add_import_paths
+            add_import_paths()
+            from platform_paths import binaries
+            bins = binaries()
+        except Exception:                   # noqa: BLE001
+            bins = {'claude': shutil.which('claude'), 'codex': shutil.which('codex')}
+    return [(k, [bins[k]]) for k in ('claude', 'codex') if bins.get(k)]
+
+
+UNAVAILABLE = re.compile(r"hit your .{0,20}limit|usage limit|rate limit|quota|limit reached|not logged in|please log ?in|"
+                         r"authentication|unauthori[sz]ed|credit balance", re.I)
+
+
+def unavailable(answer: str) -> bool:
+    """The writer did not work at all (limit, login): ask the next one instead of counting it as an answer."""
+    return len(answer) < 600 and bool(UNAVAILABLE.search(answer))
 
 
 def start(cfg, video, stage, error: str) -> bool:
@@ -249,7 +268,8 @@ def fix(video_dir: Path, sid: str, studio_dir: Path, *, agent=None, tests=run_te
     error = str(st['stages'][sid].get('error') or st['stages'][sid].get('last_error') or '')
     log = video_dir / 'reports' / f'{sid}.log'
     log_tail = log.read_text(encoding='utf-8', errors='replace')[-3000:] if log.is_file() else ''
-    found = agent or _agent_cmd()
+    queue = (list(agent) if isinstance(agent, list) else [agent]) if agent else _agents()
+    found = queue[0] if queue else None
     stamp = dt.datetime.now().strftime('%Y-%m-%dT%H%M%S')
     rec = {'video': v.id, 'stage': sid, 'error': error[:1500], 'started': _now(), 'agent': found and found[0]}
     tmp = Path(tempfile.mkdtemp(prefix='factory-selffix-'))
@@ -263,9 +283,20 @@ def fix(video_dir: Path, sid: str, studio_dir: Path, *, agent=None, tests=run_te
             raise RuntimeError('the tests could not run in the test copy: ' + before.get('tail', '')[-300:])
         feedback, result = '', None
         for round_no in (1, 2):
-            answer = (found[2](_prompt(stage, error, log_tail, copy, round_no, feedback), copy) if found and len(found) > 2
-                      else _ask_agent(found[0], found[1], _prompt(stage, error, log_tail, copy, round_no, feedback), copy))
-            rec.setdefault('answers', []).append(answer[-1500:])
+            while True:
+                answer = (found[2](_prompt(stage, error, log_tail, copy, round_no, feedback), copy) if len(found) > 2
+                          else _ask_agent(found[0], found[1], _prompt(stage, error, log_tail, copy, round_no, feedback), copy))
+                rec.setdefault('answers', []).append(f'[{found[0]}] ' + answer[-1500:])
+                if not unavailable(answer) or _changes(copy, hashes)[0]:
+                    break
+                queue = queue[1:]
+                if not queue:
+                    break
+                found = queue[0]                 # e.g. Claude's weekly limit is used up: Codex takes over
+                rec['agent'] = found[0]
+            if unavailable(answer) and not _changes(copy, hashes)[0]:
+                result = ('unavailable', 'no fixer could be reached: ' + answer.strip().splitlines()[0][:200])
+                break
             changed, problems = _changes(copy, hashes)
             if 'NO_FIX' in answer and not changed:
                 result = ('no_fix', answer.split('NO_FIX', 1)[1].lstrip(': ').splitlines()[0][:300])

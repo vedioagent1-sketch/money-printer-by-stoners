@@ -92,6 +92,20 @@ def test_not_a_code_problem_changes_nothing(world):
     assert rec['result'] == 'no_fix' and rec['why'] == 'ChatGPT is signed out.'
 
 
+def test_a_writer_out_of_its_limit_hands_over_to_the_next(world):
+    work, studio_dir, video = world
+    out = ('claude', [], lambda prompt, copy: "You've hit your weekly limit · resets Dec 7")
+
+    def edit(copy):
+        (copy / 'agency_management' / 'studio' / 'stage_x.py').write_text('LIMIT = 5\n')
+        return 'FIXED: shorter pictures.'
+    rec = selffix.fix(video.dir, 'render', studio_dir, agent=[out, ('codex', [], _agent(edit)[2])],
+                      tests=_tests({'passed': 5, 'failed': []}, {'passed': 5, 'failed': []}))
+    assert rec['result'] == 'fixed' and rec['agent'] == 'codex'
+    rec = selffix.fix(video.dir, 'render', studio_dir, agent=[out], tests=_tests({'passed': 5, 'failed': []}))
+    assert rec['result'] == 'unavailable' and 'weekly limit' in rec['why']
+
+
 def test_start_once_per_error_never_for_posting(world, monkeypatch):
     _, studio_dir, video = world
     started = []
