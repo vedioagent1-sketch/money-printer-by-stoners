@@ -380,6 +380,14 @@ class Runner:
             self.log(f'~ {v.id} {sid}: usage limit until {until}')
             return
         err = res.get('error') or 'unknown error'
+        # Judge the cause first: a step that needs the internet and failed while the internet is down waits for the
+        # connection (no try used, no self-fix); any other failure goes on to retries and the self-fix as before.
+        if not res.get('final') and not res.get('stopped') and set(stage.get('needs', [])) & resources.ONLINE_NEEDS:
+            offline = self.checks['internet']() if 'internet' in self.checks else resources.check_internet(0)
+            if offline:
+                self.log(f'~ {v.id} {sid}: failed while offline - waits for the internet: {err.splitlines()[0][:120]}')
+                return self._wait(v, stage, f'{offline} (the step stopped on: {err.splitlines()[0][:120]})',
+                                  retry_in=max(1, self.cfg.tick_seconds // 2))
         if stage.get('section') and res.get('final') and not res.get('from_gate') and not res.get('stopped'):
             from sections.base import CheckResult, Problem
             self._record_gate(v, stage, [CheckResult(stage['section'], (

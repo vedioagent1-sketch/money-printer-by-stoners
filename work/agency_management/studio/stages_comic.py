@@ -26,7 +26,7 @@ from typing import Any
 from sections.engine.context import Ctx, Hold, Rewind
 from studio import comic_pilot
 from studio.limits import LimitError
-from studio.resources import Wait
+from studio.resources import Wait, check_internet
 from studio.state import now_iso, read_json, write_json
 
 FACTORY = Path(__file__).resolve().parents[3]
@@ -412,6 +412,9 @@ def art(ctx: Ctx, *, opening_budget=None) -> str:
         if (inbox / f'{key}.png').is_file():
             return True
         try:
+            offline = check_internet()           # the system checks the connection before every picture request
+            if offline:
+                raise Wait(f'paused before {key}: {offline}')
             rec = cg.recover_pending(ctx.dir, key, text)
             if rec is None:
                 with receipt_lock:

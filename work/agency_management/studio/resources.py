@@ -9,6 +9,7 @@ import re
 import socket
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 
@@ -125,9 +126,30 @@ def check_ai(cfg):
     return None
 
 
+# ---- the internet: checked by the system itself, never guessed from a failed picture or AI call ----
+ONLINE_HOSTS = (('chatgpt.com', 443), ('api.anthropic.com', 443), ('1.1.1.1', 443))
+ONLINE_NEEDS = {'browser', 'ai', 'net'}     # stages that need these also need the internet
+OFFLINE = 'no internet connection - online work waits and continues by itself when the connection is back'
+_online: dict = {'at': -1e9, 'why': None}
+
+
+def check_internet(cache_seconds=15):
+    """None when the internet is reachable (any of ONLINE_HOSTS answers), else the reason to wait. Cached briefly so
+    a tick or a burst of picture requests asks the network once."""
+    now = time.monotonic()
+    if now - _online['at'] >= cache_seconds:
+        ok = any(port_open(host, port, timeout=3) for host, port in ONLINE_HOSTS)
+        _online.update(at=now, why=None if ok else OFFLINE)
+    return _online['why']
+
+
 def check(name, cfg, checks=None):
     """Reason the resource is unavailable, or None. `checks` lets tests swap the hardware checks for fakes."""
     checks = checks or {}
+    if name in ONLINE_NEEDS:
+        why = checks['internet']() if 'internet' in checks else check_internet()
+        if why:
+            return why
     if name in checks:
         return checks[name]()
     if name == 'browser':

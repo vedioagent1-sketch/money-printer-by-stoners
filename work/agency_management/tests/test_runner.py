@@ -325,3 +325,21 @@ def test_owner_stop_kills_the_running_step_and_it_is_not_retried(studio):
     fake(v, render={'mode': 'ok'})
     rerun_from(Video(v), 'render')                            # the owner decides what runs next
     assert drive(r, lambda: state(v)['status'] == 'done')
+
+
+def test_a_failure_while_the_internet_is_down_waits_instead_of_using_tries(studio):
+    """The cause is judged first: offline -> pause (no try, no self-fix); online -> a real failure, retried as before."""
+    net = {'down_while_running': True}
+
+    def internet():
+        up = (state(v).get('stages') or {}).get('upload') or {}
+        return resources.OFFLINE if net['down_while_running'] and up.get('status') == 'running' else None
+    cfg, r = studio(checks={'internet': internet})
+    v = add_job(cfg, 'S20991231_1')
+    fake(v, upload={'mode': 'fail', 'error': 'chatgpt.com could not be reached'})
+    assert drive(r, lambda: (state(v)['stages'].get('upload') or {}).get('status') == 'waiting')
+    up = state(v)['stages']['upload']
+    assert up.get('attempts', 0) == 0 and 'no internet' in up['wait_reason']          # no try used
+    net['down_while_running'] = False                                                   # online: a real problem
+    assert drive(r, lambda: state(v)['status'] == 'failed')
+    assert state(v)['stages']['upload']['attempts'] == 3

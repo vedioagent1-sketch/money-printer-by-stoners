@@ -82,7 +82,7 @@ def studio(tmp_path):
         cf = tmp_path / 'studio.json'
         cf.write_text(json.dumps(raw))
         cfg = config.load(cf)
-        free = {'cpu': lambda: None, 'browser': lambda: None, 'phone': lambda: None}
+        free = {'cpu': lambda: None, 'browser': lambda: None, 'phone': lambda: None, 'internet': lambda: None}
         r = runner.Runner(cfg, checks={**free, **(checks or {})}, now=now, log=lambda *a: None)
         return cfg, r
     return make
@@ -175,3 +175,11 @@ def _no_real_cast_check(monkeypatch):
     def no_reword(prompt, why):
         raise RuntimeError('no AI in tests')
     monkeypatch.setattr(stages_comic, '_reword', no_reword)                     # a refused picture is skipped
+
+
+@pytest.fixture(autouse=True)
+def _online(monkeypatch):
+    """Tests never touch the real network: the internet counts as up unless a test says otherwise."""
+    from studio import resources, stages_comic
+    monkeypatch.setattr(stages_comic, 'check_internet', lambda: None)
+    monkeypatch.setattr(resources, 'check_internet', lambda cache_seconds=15: None)
