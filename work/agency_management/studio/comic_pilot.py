@@ -382,6 +382,8 @@ def screen(folder, script, scenes, *, clip_budget, draw, generate, progress, dra
         route, reason = generate(key, action)
         result = (probe_motion(route, stop - start) if route is not None and _bound(route, folder)
                   else {'accepted': False, 'reason': reason or 'clip is missing from the job folder'})
+        if route is not None and reason:   # the generator's local 2.5D stand-in when Codex made no clip (owner rule)
+            result = {**result, 'accepted': True, 'local': True, 'reason': reason}
         motion[key] = {**result, 'cue_s': start}
         if result['accepted']:
             accepted.add(key)

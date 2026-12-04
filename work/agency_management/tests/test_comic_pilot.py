@@ -304,3 +304,19 @@ def test_parallel_opening_hold_names_every_missing_picture_and_its_reason(tmp_pa
     assert 'A2: ChatGPT attachment menu is unavailable' in message and 'A4: ChatGPT was not ready' in message
     assert read_json(tmp_path/pilot.REPORT)['missing'] == ['A2', 'A4']
     assert not any(event[0] in ('animate', 'screen') for event in events)
+
+
+def test_local_stand_in_from_the_generator_passes_the_gate_and_is_marked(tmp_path, monkeypatch):
+    """Owner rule: when Codex makes no clip, the generator returns a local 2.5D move with a note; the pilot keeps it."""
+    script, scenes, events, draw, codex_ok = mock_work(tmp_path, monkeypatch, frozen='A6')
+
+    def generate(key, brief):
+        path, _ = codex_ok(key, brief)
+        return path, ('local 2.5D move (Codex: GIF output is not enabled)' if key == 'A6' else '')
+
+    stage._lib()
+    pilot.screen(tmp_path, script, scenes, clip_budget=3, draw=draw, generate=generate, progress=lambda _: None)
+    rec = read_json(tmp_path/pilot.REPORT)
+    assert rec['status'] == 'pass' and 'A6' in rec['approved_action_keys']
+    assert rec['motion']['A6']['local'] and 'Codex' in rec['motion']['A6']['reason']
+    assert not rec['motion']['A1'].get('local')

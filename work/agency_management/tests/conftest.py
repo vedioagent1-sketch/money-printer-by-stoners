@@ -170,3 +170,4 @@ def _no_real_cast_check(monkeypatch):
     Tests of the check itself replace this stub."""
     from studio import stages_comic
     monkeypatch.setattr(stages_comic, '_likeness', lambda folder, cast: {k: {'match': True, 'why': ''} for k in cast})
+    monkeypatch.setattr(stages_comic, '_name_places', lambda plan, order: {})   # scripts without location ids

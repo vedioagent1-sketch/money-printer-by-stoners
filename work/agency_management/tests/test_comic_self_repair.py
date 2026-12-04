@@ -12,6 +12,8 @@ from studio.state import read_json, write_json
 from tests.test_comic_pilot import mock_work
 from tests.test_stages_comic import cfg, ctx_for  # noqa: F401  (fixture)
 
+NAME_PLACES = C._name_places        # conftest replaces it in every test; the location tests use the real one
+
 
 def test_vertical_shot_wording_becomes_landscape():
     assert C._landscape('Vertical locked wide of the entrance.') == 'landscape locked wide of the entrance.'
@@ -142,6 +144,7 @@ def test_review_hold_redraws_the_named_picture_and_continues(tmp_path, monkeypat
     assert len(a3) == 2 and len(reviews) == 2
     text, refs = a3[1]
     assert 'CORRECTION' in text and 'same metal door as A2' in text and 'PREVIOUS SHOT' in text
+    assert 'follow the correction' in text and text.index('CORRECTION') < text.rindex('\n\n')   # before the brief
     assert tmp_path / 'art/inbox/A2.png' in refs
     state = read_json(tmp_path / 'art/redraw.json')
     assert state['rounds'] == 1 and state['keys'] == ['A3']
@@ -192,7 +195,8 @@ def test_review_names_only_opening_pictures_and_old_reviews_are_redone(tmp_path,
     monkeypatch.setattr(C, '_status', lambda *a: None)
     with pytest.raises(Hold, match='door changes'):
         C._review_opening(ctx)
-    assert 'A3 2.5-5.0s: wooden door' in seen['prompt']
+    assert 'A3 2.5-5.0s (still picture): wooden door' in seen['prompt']
+    assert 'never ask for text in a picture' in seen['prompt']
     rec = read_json(tmp_path / 'reports/opening_creative_review.json')
     assert rec['version'] == C.OPENING_REVIEW_VERSION and rec['fixes'][0]['key'] == 'A3'
 
@@ -214,3 +218,151 @@ def test_existing_unchecked_pictures_are_checked_once_in_small_batches(cfg, tmp_
     C.art(ctx)
     assert [len(b) for b in batches] == [6, 2]
     assert [k for k, *_ in calls[before:]] == ['A4']
+
+
+def test_off_model_picture_is_fixed_before_the_review_sees_it(tmp_path, monkeypatch):
+    reviews = []
+
+    def review(ctx):
+        reviews.append(read_json(ctx.dir / 'art/likeness.json'))
+    ctx, calls = repair_world(tmp_path, monkeypatch, review)
+    monkeypatch.setattr(C, '_likeness', lambda _f, cast: {k: {'match': k != 'A4', 'why': 'olive jacket, no glasses'}
+                                                         for k in cast})
+    C.art(ctx)
+    a4 = [text for key, text, _ in calls if key == 'A4']
+    assert len(a4) == 2 and 'olive jacket' in a4[1]
+    assert reviews and reviews[0]['A4']['retried']        # the review only ever saw the redrawn A4
+
+
+def test_review_is_told_the_character_sheet_is_the_authority(tmp_path, monkeypatch):
+    (tmp_path / 'reports').mkdir()
+    (tmp_path / 'art/inbox').mkdir(parents=True)
+    (tmp_path / 'art/inbox/sheet.png').write_bytes(b'sheet')
+    (tmp_path / pilot.VIDEO).write_bytes(b'opening video')
+    write_json(tmp_path / pilot.REPORT, {'timeline': [['A1', 0, 2.5]]})
+    write_json(tmp_path / 'art_plan.json', {'cast': [{'name': 'DOOM'}, {'name': 'REED'}], 'scenes': {'A1': {'prompt': 'p'}}})
+    monkeypatch.setattr(C, '_frames', lambda *a, **k: [tmp_path / f'f{i}.jpg' for i in range(6)])
+    monkeypatch.setattr(C, '_status', lambda *a: None)
+    seen = {}
+    monkeypatch.setattr(C, '_ask', lambda prompt, check, **kw: seen.update(prompt=prompt) or {'decision': 'PASS', 'findings': []})
+    C._review_opening(SimpleNamespace(dir=tmp_path, cfg=None, stage={'id': 'art'}))
+    assert 'left to right: DOOM, REED' in seen['prompt'] and 'never ask a picture to copy a look' in seen['prompt']
+
+
+def test_old_script_without_location_ids_gets_them_once_for_setting_references(cfg, tmp_path, monkeypatch):  # noqa: F811
+    scenes = {'A1': {'prompt': 'Open metal doors of the lab, daylight.', 'characters': []},
+              'A2': {'prompt': 'A boot crosses the sill.', 'characters': []},
+              'A3': {'prompt': 'A map of Europe.', 'characters': []}}
+    ctx, folder, calls = art_ctx(cfg, tmp_path, monkeypatch, scenes, ['A1', 'A2', 'A3'])
+    asked = []
+
+    def ask(prompt, check, **kw):
+        asked.append(prompt)
+        assert check({'A1': 'lab door'}) and check({'A1': 'x', 'A2': 'x', 'A3': 'Lab, upstairs'})
+        answer = {'A1': 'Lab_Entrance', 'A2': 'lab_entrance', 'A3': 'europe_map'}
+        assert check(answer) == []
+        return answer
+
+    monkeypatch.setattr(C, '_ask', ask)
+    monkeypatch.setattr(C, '_name_places', NAME_PLACES)     # the real one, with the AI answer above
+    C.art(ctx)
+    by_key = {key: (text, refs) for key, text, refs in calls}
+    assert 'SETTING REFERENCE' in by_key['A2'][0] and folder / 'art/inbox/A1.png' in by_key['A2'][1]
+    assert 'SETTING' not in by_key['A1'][0] and 'SETTING' not in by_key['A3'][0]
+    assert read_json(folder / 'art/locations.json')['places']['A1'] == 'lab_entrance'
+    assert read_json(folder / 'art_plan.json')['scenes']['A1'].get('location') is None   # the plan is unchanged
+    C.art(ctx)
+    assert len(asked) == 1                                                                # saved, not asked again
+
+
+def test_location_naming_failure_never_blocks_the_pictures(cfg, tmp_path, monkeypatch):  # noqa: F811
+    scenes = {'A1': {'prompt': 'A door.', 'characters': []}, 'A2': {'prompt': 'A bench.', 'characters': []}}
+    ctx, folder, calls = art_ctx(cfg, tmp_path, monkeypatch, scenes, ['A1', 'A2'])
+
+    def broken(plan, order):
+        raise RuntimeError('provider down')
+    monkeypatch.setattr(C, '_name_places', broken)
+    assert C.art(ctx).startswith('2/2 pictures')
+    assert all('SETTING' not in text for _, text, _ in calls)
+
+
+def test_review_judges_stills_as_stills_and_only_clips_must_move(tmp_path, monkeypatch):
+    (tmp_path / 'reports').mkdir()
+    (tmp_path / pilot.VIDEO).write_bytes(b'opening video')
+    write_json(tmp_path / pilot.REPORT, {'timeline': [['A1', 0, 2.5], ['A2', 2.5, 5.0]],
+                                         'motion': {'A1': {'accepted': True}, 'A2': {'accepted': False}}})
+    write_json(tmp_path / 'art_plan.json', {'scenes': {'A1': {'prompt': 'Doom steps in'}, 'A2': {'prompt': 'boot lands'}}})
+    monkeypatch.setattr(C, '_frames', lambda *a, **k: [tmp_path / f'f{i}.jpg' for i in range(6)])
+    monkeypatch.setattr(C, '_status', lambda *a: None)
+    seen = {}
+    monkeypatch.setattr(C, '_ask', lambda prompt, check, **kw: seen.update(prompt=prompt) or {'decision': 'PASS', 'findings': []})
+    C._review_opening(SimpleNamespace(dir=tmp_path, cfg=None, stage={'id': 'art'}))
+    assert 'A1 0.0-2.5s (moving clip): Doom steps in' in seen['prompt']
+    assert 'A2 2.5-5.0s (still picture): boot lands' in seen['prompt']
+    assert 'never hold a still or ask its fix for movement inside it' in seen['prompt']
+    assert C.OPENING_REVIEW_VERSION == 5
+
+
+def test_codex_failure_switches_the_shot_to_a_local_2_5d_move(tmp_path, monkeypatch):
+    from sections.platform.paths import add_comic_lib
+    add_comic_lib()
+    import codex_animate as ca
+    import motion25d
+    (tmp_path / 'art/inbox').mkdir(parents=True)
+    (tmp_path / 'art/inbox/A8.png').write_bytes(b'picture')
+    calls = []
+    monkeypatch.setattr(ca, 'animate', lambda *a, **k: calls.append(a[1]) or {'files': [], 'limit': False})
+
+    def render(src, out, *a, **k):
+        out.write_bytes(b'2.5d clip')
+        return out
+    monkeypatch.setattr(motion25d, 'render_shot', render)
+    ctx = SimpleNamespace(dir=tmp_path, cfg=SimpleNamespace(studio_dir=tmp_path))
+    generate = C._pilot_generator(ctx, 3)
+    path, note = generate('A8', 'Reed steps into the aisle')
+    assert path == tmp_path / 'animation-test/mp4/A8.mp4' and path.read_bytes() == b'2.5d clip'
+    assert note.startswith('local 2.5D move') and 'Codex returned no finished clip' in note
+    assert read_json(tmp_path / 'animation-test/local-A8.json')['method'] == 'local 2.5D'
+    assert generate('A8', 'again')[1].startswith('local 2.5D move') and calls == ['A8']   # reused, Codex not asked again
+    C._set_aside(tmp_path, ['A8'], 'review1')                     # a redrawn picture gets a fresh chance at Codex
+    assert not (tmp_path / 'animation-test/local-A8.json').exists()
+
+
+def test_review_treats_a_local_stand_in_as_a_still(tmp_path, monkeypatch):
+    (tmp_path / 'reports').mkdir()
+    (tmp_path / pilot.VIDEO).write_bytes(b'opening video')
+    write_json(tmp_path / pilot.REPORT, {'timeline': [['A8', 0, 2.5]],
+                                         'motion': {'A8': {'accepted': True, 'local': True}}})
+    write_json(tmp_path / 'art_plan.json', {'scenes': {'A8': {'prompt': 'Reed steps'}}})
+    monkeypatch.setattr(C, '_frames', lambda *a, **k: [tmp_path / f'f{i}.jpg' for i in range(6)])
+    monkeypatch.setattr(C, '_status', lambda *a: None)
+    seen = {}
+    monkeypatch.setattr(C, '_ask', lambda prompt, check, **kw: seen.update(prompt=prompt) or {'decision': 'PASS', 'findings': []})
+    C._review_opening(SimpleNamespace(dir=tmp_path, cfg=None, stage={'id': 'art'}))
+    assert 'A8 0.0-2.5s (still picture): Reed steps' in seen['prompt']
+
+
+def test_review_remembers_earlier_fixes_and_holds_only_for_serious_problems(tmp_path, monkeypatch):
+    (tmp_path / 'reports').mkdir()
+    (tmp_path / pilot.VIDEO).write_bytes(b'opening video')
+    write_json(tmp_path / pilot.REPORT, {'timeline': [['A5', 0, 2.5]]})
+    write_json(tmp_path / 'art_plan.json', {'scenes': {'A5': {'prompt': 'reverse exterior angle'}}})
+    write_json(tmp_path / 'art/redraw.json', {'rounds': 2, 'history': [
+        {'round': 1, 'fixes': {'A5': 'From the reverse exterior angle, Doom just inside the sill.'}}]})
+    monkeypatch.setattr(C, '_frames', lambda *a, **k: [tmp_path / f'f{i}.jpg' for i in range(6)])
+    monkeypatch.setattr(C, '_status', lambda *a: None)
+    seen = {}
+
+    def ask(prompt, check, **kw):
+        seen['prompt'] = prompt
+        assert check({'decision': 'PASS', 'findings': [], 'notes': 'not a list'})
+        answer = {'decision': 'PASS', 'findings': [], 'notes': ['the map could show more roads']}
+        assert check(answer) == []
+        return answer
+
+    monkeypatch.setattr(C, '_ask', ask)
+    C._review_opening(SimpleNamespace(dir=tmp_path, cfg=None, stage={'id': 'art'}))   # a note never holds
+    assert 'round 1: A5: From the reverse exterior angle' in seen['prompt']
+    assert 'never ask for the opposite of an earlier fix' in seen['prompt']
+    assert 'HOLD only for a serious problem' in seen['prompt'] and '"notes"' in seen['prompt']
+    assert read_json(tmp_path / 'reports/opening_creative_review.json')['notes'] == ['the map could show more roads']

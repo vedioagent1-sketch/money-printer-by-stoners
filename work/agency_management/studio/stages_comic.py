@@ -47,7 +47,9 @@ STYLE = ("Use the attached STYLE images for visual style ONLY; do not draw the p
 
 
 FIX_ROUNDS = 2              # automatic opening repairs (redraw the pictures the review names) before the owner is asked
-OPENING_REVIEW_VERSION = 2  # 2: the review names the pictures to redraw
+OPENING_REVIEW_VERSION = 5  # 2: names the pictures to redraw; 3: the character sheet is the authority;
+                            # 4: still pictures are judged as stills, only clip shots must move;
+                            # 5: remembers earlier rounds, holds only for serious problems (smaller ones are notes)
 _VERTICAL = re.compile(r'(?i)\b(locked\s+)?vertical\b(?=(?:\s+locked)?\s+(?:wide|knee-up|medium|close|shot|frame|'
                        r'framing|composition|two-shot|insert|angle))')
 
@@ -56,6 +58,9 @@ def _landscape(brief: str) -> str:
     """Long-video pictures are landscape 3:2. A brief written for a phone frame ('Vertical locked wide ...') pulls the
     picture, and the clip made from it, toward portrait framing that later loses heads and feet."""
     return _VERTICAL.sub(lambda m: (m.group(1) or '') + 'landscape', brief)
+
+
+_LOCATION_ID = re.compile(r'[a-z0-9][a-z0-9_-]{0,39}')
 
 
 def _location(scene: dict) -> str:
@@ -224,7 +229,7 @@ def _script_problems(d: Any, facts_n: int, max_art: int, *, require_cues: bool =
             out.append(f'scene {k}: needs "prompt"')
         elif any(n not in cast for n in sc.get('characters') or []):
             out.append(f'scene {k}: characters must be names from art_plan.cast')
-        elif 'location' in sc and not re.fullmatch(r'[a-z0-9][a-z0-9_-]{0,39}', str(sc['location'])):
+        elif 'location' in sc and not _LOCATION_ID.fullmatch(str(sc['location'])):
             out.append(f'scene {k}: "location" is a short lowercase id such as "baxter_lab"')
     if not str(d.get('title') or '').strip() or len(d['title']) > 90:
         out.append('"title": up to 90 characters')
@@ -443,15 +448,18 @@ def art(ctx: Ctx, *, opening_budget=None) -> str:
         return strips
 
     order = list(dict.fromkeys(k for c in sc['chapters'] for k in c['art']))
+    places = {k: _location(plan['scenes'].get(k) or {}) for k in order}
+    if not any(places.values()):           # a script written before scenes had a location id
+        places = _locations(ctx, plan, order)
     anchors: dict[str, str] = {}           # location id -> the first picture of that place (the setting reference)
     for k in order:
-        if _location(plan['scenes'].get(k) or {}):
-            anchors.setdefault(_location(plan['scenes'][k]), k)
+        if places.get(k):
+            anchors.setdefault(places[k], k)
     redraw = read_json(ctx.dir / 'art' / 'redraw.json') or {}
     corrections: dict[str, str] = {}       # likeness redraws in this run
 
     def anchor_of(key):
-        a = anchors.get(_location(plan['scenes'][key]))
+        a = anchors.get(places.get(key, ''))
         return a if a and a != key else None
 
     def previous_kept(key):
@@ -484,7 +492,10 @@ def art(ctx: Ctx, *, opening_budget=None) -> str:
                 extra.append(prev)
                 notes.append('CONTINUITY: the attached PREVIOUS SHOT comes just before this picture. Where the story '
                              'stays in the same place, keep the same place, props, clothes and light.')
-            notes.append(f'CORRECTION: an earlier version of this picture was rejected in review: {fix} Fix that.')
+            notes.append(f'CORRECTION: an earlier version of this picture was rejected in review: {fix} Fix that. '
+                         'Where this correction and the shot description below disagree (camera side, where a '
+                         'character stands or starts), follow the correction. '
+                         'The picture itself still has no text, labels or lettering.')
         if key in corrections:
             notes.append(f'CORRECTION: the previous attempt drew the cast wrongly ({corrections[key]}). Match the '
                          'CHARACTER REFERENCE exactly.')
@@ -502,7 +513,7 @@ def art(ctx: Ctx, *, opening_budget=None) -> str:
                 and plan['scenes'][k].get('characters')}
         todo = {k: h for k, h in todo.items() if (record.get(k) or {}).get('sha') != h}
         if not todo:
-            return
+            return False
         verdict: dict[str, dict] = {}
         batch = list(todo)
         for i in range(0, len(batch), 6):           # a few pictures per check keeps each answer small
@@ -524,11 +535,13 @@ def art(ctx: Ctx, *, opening_budget=None) -> str:
                 _set_aside(ctx.dir, [k], 'likeness')
                 corrections[k] = record[k]['why'] or 'a different person'
         write_json(likeness_path, record)
-        for k in [k for k in todo if k in corrections and not (inbox / f'{k}.png').is_file()]:
+        redrawn = [k for k in todo if k in corrections and not (inbox / f'{k}.png').is_file()]
+        for k in redrawn:
             picture_progress(f'{k}: redrawing because the cast did not match the character sheet')
             if draw_scene(k):
                 record[k] = {**record[k], 'sha': _sha(inbox / f'{k}.png')}   # the one retry is kept as drawn
         write_json(likeness_path, record)
+        return bool(redrawn)
 
     def draw_group(pending, required):
         if concurrency == 1:
@@ -569,6 +582,11 @@ def art(ctx: Ctx, *, opening_budget=None) -> str:
                                generate=_pilot_generator(ctx, clip_budget), progress=lambda note: _status(ctx, note))
             if opening_budget is not None or sc.get('format_review_version') != FORMAT_REVIEW_VERSION:
                 break
+            # The cast is checked before the review, also for pictures drawn earlier: the reviewer must never
+            # take an off-model picture as the look the others should copy. A redraw means a new screening.
+            shown = [t[0] for t in (read_json(ctx.dir / comic_pilot.REPORT) or {}).get('timeline') or []]
+            if verify([k for k in shown if k in plan['scenes']]):
+                continue
             try:
                 _review_opening(ctx)
                 break
@@ -610,18 +628,46 @@ def _comic_actions(sc: dict, keys: list[str]) -> dict[str, str]:
     return result
 
 
+def _local_clip(folder: Path, key: str, why: str) -> Path | None:
+    """The owner's rule: when Codex makes no clip, the shot gets a local 2.5D move of its picture instead (no AI call).
+    Recorded in animation-test/local-<key>.json so the pilot and the review know it is not a character-action clip."""
+    import motion25d
+    work = folder / 'animation-test'
+    out = work / 'mp4' / f'{key}.mp4'
+    out.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        motion25d.render_shot(folder / 'art' / 'inbox' / f'{key}.png', out, 1620, 1080, 90, 30, frame='wide',
+                              move='in', cache=folder / 'art' / 'layers')
+    except Exception:                            # noqa: BLE001 - no stand-in: the pilot reports the Codex reason
+        out.unlink(missing_ok=True)
+        return None
+    write_json(work / f'local-{key}.json', {'key': key, 'method': 'local 2.5D', 'codex': why, 'at': now_iso()})
+    return out
+
+
 def _pilot_generator(ctx, budget):
-    """Use the normal Codex quota ledger and persistent per-picture attempt debits."""
+    """Use the normal Codex quota ledger and persistent per-picture attempt debits. When Codex returns no clip, the
+    shot gets a local 2.5D move instead (owner rule); it comes back with a note saying so."""
     work = ctx.dir / 'animation-test'
+
+    def generate(key, action):
+        path = work / 'mp4' / f'{key}.mp4'
+        marker = read_json(work / f'local-{key}.json')
+        if path.is_file() and path.resolve().is_relative_to(work.resolve()):
+            return path, (f"local 2.5D move (Codex: {marker.get('codex', '')})" if marker else '')
+        route, why = codex(key, action)
+        if route is not None:
+            return route, ''
+        local = _local_clip(ctx.dir, key, why)
+        return (local, f'local 2.5D move (Codex: {why})') if local is not None else (None, why)
+
     attempts_path = work / 'factory_attempts.json'
     provider_unavailable = ''
 
-    def generate(key, action):
+    def codex(key, action):
         nonlocal provider_unavailable
         import codex_animate as ca
         path = work / 'mp4' / f'{key}.mp4'
-        if path.is_file() and path.resolve().is_relative_to(work.resolve()):
-            return path, ''
         if provider_unavailable:
             return None, provider_unavailable
         attempts = set(read_json(attempts_path) or [])
@@ -930,7 +976,7 @@ def _set_aside(folder: Path, keys: list[str], reason: str) -> None:
     anim = folder / 'animation-test'
     for k in keys:
         for src in (folder / 'art' / 'inbox' / f'{k}.png', anim / f'{k}.gif', anim / 'mp4' / f'{k}.mp4',
-                    anim / f'receipt-{k}.json'):
+                    anim / f'receipt-{k}.json', anim / f'local-{k}.json'):
             if src.is_file():
                 shutil.move(str(src), str(out / f'{k}-{reason}-{stamp}-{src.name}'))
     attempts_path = anim / 'factory_attempts.json'
@@ -958,6 +1004,45 @@ def _likeness(folder: Path, cast: dict[str, list[str]]) -> dict[str, dict]:
                 'reference. A new pose, angle, expression, light, or a mask the story calls for is fine. Return JSON '
                 '{"<key>": {"match": true|false, "why": "what differs, or empty"}}.',
                 problems, model=ai.SONNET, effort='low', tools=('Read',), tools_required=True, timeout=15 * 60)
+
+
+def _locations(ctx: Ctx, plan: dict, order: list[str]) -> dict[str, str]:
+    """For a script written without scene location ids: one text-only AI call names the place of every picture, saved
+    in art/locations.json (the script and picture plan stay unchanged). Pictures of the same place then share a setting
+    reference. A failed call never blocks art: the pictures are drawn without one."""
+    path = ctx.dir / 'art' / 'locations.json'
+    saved = (read_json(path) or {}).get('places') or {}
+    if saved and set(saved) >= set(order):
+        return saved
+    try:
+        places = _name_places(plan, order)
+    except Exception as exc:                     # noqa: BLE001 - recorded; art goes on without setting references
+        _status(ctx, f'location ids unavailable ({str(exc)[:120]}); pictures drawn without setting references')
+        return {}
+    if places:
+        write_json(path, {'places': places, 'at': now_iso()})
+    return places
+
+
+def _name_places(plan: dict, order: list[str]) -> dict[str, str]:
+    """AI: {art key: location id}, the same id for pictures of the same physical place."""
+    from studio.pro import ai
+    shots = '\n'.join(f"- {k}: {str((plan['scenes'].get(k) or {}).get('prompt') or '')[:220]}" for k in order)
+
+    def problems(answer):
+        if (not isinstance(answer, dict) or set(answer) != set(order)
+                or any(not isinstance(v, str) or not _LOCATION_ID.fullmatch(v.strip().lower()) for v in answer.values())):
+            return [f'answer every key ({len(order)} keys, {order[0]}...) with a location id '
+                    '(lowercase letters, digits, - or _)']
+        return []
+
+    answer = _ask('These are the pictures of an illustrated video, in story order (art key: picture brief):\n'
+                  + shots + '\nGive every picture a location id naming the physical place it shows, for example '
+                  '"lab_entrance" or "workshop_aisle". Pictures of the same place (one doorway, one room, one street) '
+                  'share the same id, even when seen from inside and outside or in other chapters; inserts such as a '
+                  'map, document or close-up object get their own id. Return JSON {"<key>": "<location id>"}.',
+                  problems, model=ai.SONNET, effort='low', timeout=10 * 60)
+    return {k: answer[k].strip().lower() for k in order}
 
 
 def _repair_opening(ctx: Ctx) -> bool:
@@ -997,8 +1082,21 @@ def _review_opening(ctx):
         scenes = (read_json(ctx.dir / 'art_plan.json') or {}).get('scenes') or {}
         timeline = (read_json(ctx.dir / comic_pilot.REPORT) or {}).get('timeline') or []
         keys = {t[0] for t in timeline}
-        shots = '\n'.join(f"- {k} {a:.1f}-{b:.1f}s: {str((scenes.get(k) or {}).get('prompt') or '')[:160]}"
-                           for k, a, b, *_ in timeline)
+        moving = {k for k, rec in ((read_json(ctx.dir / comic_pilot.REPORT) or {}).get('motion') or {}).items()
+                  if isinstance(rec, dict) and rec.get('accepted') is True and not rec.get('local')}
+        shots = '\n'.join(f"- {k} {a:.1f}-{b:.1f}s ({'moving clip' if k in moving else 'still picture'}): "
+                           f"{str((scenes.get(k) or {}).get('prompt') or '')[:160]}" for k, a, b, *_ in timeline)
+        cast = [c.get('name') for c in (read_json(ctx.dir / 'art_plan.json') or {}).get('cast') or []]
+        sheet = ctx.dir / 'art' / 'inbox' / 'sheet.png'
+        authority = (f'The character sheet {sheet} shows the cast left to right: {", ".join(map(str, cast))}. It is the '
+                     'only authority for how each character looks: when shots disagree, fix the shot that differs from '
+                     'the sheet, and never ask a picture to copy a look that differs from the sheet. '
+                     if sheet.is_file() and cast else '')
+        past = '\n'.join(f"- round {h.get('round')}: " + '; '.join(f'{k}: {w}' for k, w in (h.get('fixes') or {}).items())
+                          for h in ((read_json(ctx.dir / 'art' / 'redraw.json') or {}).get('history') or [])[-3:])[:3000]
+        memory = ('Earlier reviews of this opening asked for these redraws, and those pictures were redrawn as asked:\n'
+                  + past + '\nA shot drawn the way an earlier review asked is not a new problem: never fail it for '
+                  'that, and never ask for the opposite of an earlier fix. ' if past else '')
 
         def problems(answer):
             if (not isinstance(answer, dict) or answer.get('decision') not in ('PASS', 'HOLD')
@@ -1006,6 +1104,8 @@ def _review_opening(ctx):
                     or any(not isinstance(item, str) or not item.strip() for item in answer['findings'])
                     or (answer['decision'] == 'HOLD' and not answer['findings'])):
                 return ['decision must be PASS or HOLD, with specific findings for a hold']
+            if not isinstance(answer.get('notes', []), list):
+                return ['"notes" is a list of smaller craft notes']
             fixes = answer.get('fixes', [])
             if (not isinstance(fixes, list) or any(not isinstance(f, dict) or f.get('key') not in keys
                                                    or not str(f.get('why') or '').strip() for f in fixes)):
@@ -1015,15 +1115,23 @@ def _review_opening(ctx):
         result = _ask(
             'Review the long-format opening using these frames in timeline order: '
             + ', '.join(str(frame) for frame in frames) + '. Shots (art key, time, picture brief):\n' + shots + '\n'
-            'Hold if an intended action has no visible consequence, '
-            'the visual hook reads as unrelated generic inserts, important faces or hands are obscured, '
-            'the same place or person looks different from shot to shot, '
-            'or the same setup lingers before the ending. A date or short factual label is appropriate, '
+            'HOLD only for a serious problem a viewer would notice on the first watch: a character who looks like a '
+            'different person, the same place clearly changing between its shots, an intended action that never '
+            'visibly happens in a moving-clip shot, important faces or hands hidden, a visual hook of unrelated '
+            'generic inserts, or a story the viewer cannot follow. Everything smaller (framing emphasis, how detailed '
+            'a prop or map is, two similar poses, a shot that lingers a little) goes in "notes", which never hold; '
+            'with no serious problem the decision is PASS. ' + memory + 'A still picture is one frozen moment with a gentle camera '
+            'move: judge whether that moment reads clearly, and never hold a still or ask its fix for movement inside '
+            'it (a step landing, a turn completing). Only moving-clip shots must show the action happen; across '
+            'stills, the story moves from one moment to the next. A date or short factual label is appropriate, '
             'but burned-in narration subtitles are not. Camera drift alone is not character movement. '
-            'For each problem a new picture would fix, add a fix naming that shot\'s art key and what the new picture '
+            + authority +
+            'For each serious finding a new picture would fix, add a fix naming that shot\'s art key and what the new picture '
             'must show or match (for example the same metal door as A1); leave out problems that need a new script. '
-            'Return JSON {"decision":"PASS or HOLD","findings":["specific issue with approximate timestamp"],'
-            '"fixes":[{"key":"A3","why":"what the redrawn picture must show"}]}.',
+            'Pictures never contain text, labels or lettering (the video adds short factual labels itself), so never '
+            'ask for text in a picture. '
+            'Return JSON {"decision":"PASS or HOLD","findings":["serious issue with approximate timestamp"],'
+            '"notes":["smaller craft note"],"fixes":[{"key":"A3","why":"what the redrawn picture must show"}]}.',
             problems, model=ai.SONNET, effort='medium', tools=('Read',), tools_required=True, timeout=20 * 60)
         if _sha(video) != digest:
             raise Hold('the opening changed during creative review')
