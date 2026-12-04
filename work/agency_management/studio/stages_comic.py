@@ -94,6 +94,17 @@ def _budget(ctx: Ctx) -> dict[str, int]:
 EXTRA_PICTURES = 'extra_pictures.json'
 
 
+def _limit_until(rec: dict) -> dt.datetime:
+    """When ChatGPT's picture limit resets (from its reply), else three hours from now."""
+    try:
+        at = dt.datetime.fromisoformat(str(rec.get('limit_until') or ''))
+        if at > dt.datetime.now():
+            return at
+    except ValueError:
+        pass
+    return dt.datetime.now() + dt.timedelta(hours=3)
+
+
 def _status(ctx: Ctx, note: str) -> None:
     """A one-line progress note the dashboard shows while a long stage works."""
     write_json(ctx.dir / 'reports' / 'progress.json', {'stage': ctx.stage['id'], 'note': note, 'at': now_iso()})
@@ -400,8 +411,9 @@ def art(ctx: Ctx, *, opening_budget=None) -> str:
     reworded_path = ctx.dir / 'art' / 'reworded.json'
     reworded = read_json(reworded_path) or {}
 
+    # a request ChatGPT turned away at its daily limit made no picture and does not use the allowance
     charged = sum(1 for f in (ctx.dir / 'art' / 'raw').glob('*.json')
-                  if (read_json(f) or {}).get('sent', True) is not False)
+                  if (read_json(f) or {}).get('sent', True) is not False and not (read_json(f) or {}).get('limit'))
 
     def picture_progress(message):
         with receipt_lock:
@@ -439,9 +451,9 @@ def art(ctx: Ctx, *, opening_budget=None) -> str:
             raise Wait(f'Waiting for original picture {key}: {rec["error"] or "no finished image yet"}')
         if comic_pilot.enabled(sc) and not bulk and (rec.get('refused') or rec.get('recovery_checks')) and not rec['images']:
             raise Hold(f'Opening picture {key}: {rec["error"]}')
-        if rec.get('limit'):
-            raise LimitError('chatgpt', 'ChatGPT picture limit reached',
-                             dt.datetime.now() + dt.timedelta(hours=3))
+        if rec.get('limit'):                     # ChatGPT's own daily limit: wait until it resets (its reply says when)
+            raise LimitError('chatgpt', 'ChatGPT picture limit reached - drawing continues when it resets',
+                             _limit_until(rec))
         return bool(rec['images'])
 
     cast = [c['name'] for c in plan['cast']]

@@ -150,7 +150,7 @@ def allowance(folder: Path) -> dict[str, Any]:
     for f in (folder / 'art' / 'raw').glob('*.json'):
         if f.name.endswith('.prompt.txt'):
             continue
-        if _d(jload(f)).get('sent', True) is not False:
+        if _d(jload(f)).get('sent', True) is not False and not _d(jload(f)).get('limit'):
             used += 1
     extra = int(_d(jload(folder / 'art' / 'extra_pictures.json')).get('images') or 0)
     base = _d(jload(folder / 'art_receipts.json')).get('budget')

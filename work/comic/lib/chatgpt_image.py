@@ -282,8 +282,19 @@ def recover_pending(ep, key, text):
         page = n.run(f"const p=await browser.open({json.dumps(url)});await p.waitForTime(3000);return p.id;")
         dst = ep / 'art/inbox' / f'{key}.png'
         try:
-            state = picture_state(snap(n, page)) if _tab_chat(n, page) == url else 'unconfirmed'
-            if state == 'ready':
+            state, shot = 'unconfirmed', ''
+            for _ in range(6):                   # a reopened chat shows a placeholder for a few seconds
+                if _tab_chat(n, page) != url:
+                    break
+                shot = snap(n, page)
+                state = picture_state(shot)
+                if state != 'unconfirmed':
+                    break
+                time.sleep(3)
+            if state == 'limit':                 # no picture was made: ChatGPT's own limit (it says when it resets)
+                rec.update(error='ChatGPT picture limit reached - no image', limit=True,
+                           limit_until=limit_until(shot), waiting=False)
+            elif state == 'ready':
                 _save_image(n, page, dst)
                 rec.update(images=[{'file': f'inbox/{key}.png', 'sha256': hashlib.sha256(dst.read_bytes()).hexdigest()}],
                            returncode=0, error='', recovered=time.strftime('%H%M%S'), waiting=False)
@@ -422,6 +433,19 @@ def tidy(ep):
 
 
 LIMIT = re.compile(r"(hit|reached) (the|your)[^.]{0,40}limit|image generation limit|try again (later|in|after)", re.I)
+LIMIT_RESET = re.compile(r'resets?\s+in:?\s*(?:(\d+)\s*hours?)?\s*(?:and\s*)?(?:(\d+)\s*min)', re.I)
+
+
+def limit_until(text, now=None):
+    """When ChatGPT's picture limit resets, from its reply ("Limit resets in: 1 hour and 52 minutes"), as local ISO
+    time; '' when the reply gives no time."""
+    m = LIMIT_RESET.search(text or '') or re.search(r'resets?\s+in:?\s*(\d+)\s*hours?()', text or '', re.I)
+    if not m:
+        return ''
+    import datetime as dt
+    hours, minutes = int(m.group(1) or 0), int(m.group(2) or 0)
+    at = (now or dt.datetime.now()) + dt.timedelta(hours=hours, minutes=minutes + 2)
+    return at.isoformat(timespec='minutes')
 
 
 def draw(ep, key, text, refs, ledger=None, progress=None, *, keep_chat=False):
@@ -436,6 +460,7 @@ def draw(ep, key, text, refs, ledger=None, progress=None, *, keep_chat=False):
     prompt_hash = hashlib.sha256(text.encode()).hexdigest()
     (ep / 'art/raw' / f'{stem}.prompt.txt').write_text(text)
     t0, saved, err, chat, sent, refused, limit = time.time(), [], '', '', False, False, False
+    until = ''
     page = None
     try:
         # BrowserOS uses foreground controls for attachments and clicks.
@@ -494,6 +519,7 @@ def draw(ep, key, text, refs, ledger=None, progress=None, *, keep_chat=False):
                 raise RuntimeError(SIMILARITY_MESSAGE if state == 'similarity_refused' else REFUSAL_MESSAGE)
             if state == 'limit':
                 limit = True
+                until = limit_until(snapshot)
                 raise RuntimeError('ChatGPT picture limit reached - no image')
             if progress and state != last_state:
                 details = {'active': 'ChatGPT is drawing',
@@ -530,7 +556,7 @@ def draw(ep, key, text, refs, ledger=None, progress=None, *, keep_chat=False):
     rec = {'stem': stem, 'host': 'chatgpt-web-chat', 'purpose': f'{ep.name} illustration {key}', 'key': key,
            'seconds': round(time.time() - t0, 1), 'returncode': 0 if saved else 1, 'images': saved,
            'prompt_sha256': prompt_hash, 'error': err, 'sent': sent,
-           'refused': refused, 'limit': limit, 'chat': chat, 'chat_deleted': deleted,
+           'refused': refused, 'limit': limit, 'limit_until': until, 'chat': chat, 'chat_deleted': deleted,
            'waiting': bool(sent and chat and not (saved or refused or limit))}
     _receipt(raw_path, rec)
     if ledger:
