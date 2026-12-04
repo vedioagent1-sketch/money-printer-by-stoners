@@ -980,19 +980,22 @@ def render(ctx: Ctx) -> str:
 
 
 # ------------------------------------------------------------------ review
-def _frames(video: Path, out: Path, every: float, max_n: int = 36) -> list[Path]:
+def _frames(video: Path, out: Path, every: float, max_n: int = 36,
+            timestamps: dict[Path, str] | None = None) -> list[Path]:
     out.mkdir(parents=True, exist_ok=True)
     dur = measure(video)['duration']
     n = max(1, min(max_n, int(dur / every)))
     files = []
     for i in range(n):
-        t = (i + 0.5) * dur / n
+        t = f'{(i + 0.5) * dur / n:.2f}'
         f = out / f'f{i:03d}.jpg'
         f.unlink(missing_ok=True)
-        subprocess.run(['ffmpeg', '-nostdin', '-v', 'error', '-y', '-ss', f'{t:.2f}', '-i', str(video), '-frames:v', '1',
+        subprocess.run(['ffmpeg', '-nostdin', '-v', 'error', '-y', '-ss', t, '-i', str(video), '-frames:v', '1',
                         '-vf', 'scale=480:-1', str(f)], check=False)
         if f.is_file():
             files.append(f)
+            if timestamps is not None:
+                timestamps[f] = t
     return files
 
 
@@ -1273,16 +1276,21 @@ def review(ctx: Ctx) -> str:
     import judge
     edit = judge.measure(ctx.dir / 'video.mp4')          # the edit measured against the reference channels
     write_json(ctx.dir / 'reports' / 'edit_measure.json', {**edit, 'reference': judge.REFERENCE, 'at': now_iso()})
-    frames = _frames(ctx.dir / 'video.mp4', ctx.dir / 'reports' / 'review-frames', every=12)
+    timestamps: dict[Path, str] = {}
+    frames = _frames(ctx.dir / 'video.mp4', ctx.dir / 'reports' / 'review-frames', every=12, timestamps=timestamps)
     prompt = (f'You review an illustrated YouTube video "{sc["title"]}" before it is published. Look at these frames '
-              f'(Read each file): {", ".join(str(f) for f in frames)}\nIts narration (chapters): '
+              f'(Read each file): {", ".join(f"{f} at {timestamps[f]}s" for f in frames)}\nIts narration (chapters): '
               + ' | '.join(f"{c['title']}: {c['text'][:300]}" for c in sc['chapters']) +
               '\nRate 0-5 (5 = excellent): story, visual_storytelling (pictures match the narration, consistent '
               'characters, no wrong person/object in a scene), factual_integrity (no claim beyond the narration), '
               'editing (variety, pacing), captions. ON-SCREEN TEXT RULES for this long video (the house style, like '
               'the reference channels Rover Explains and Born in Lore): the video title card at the start and a chapter '
-              'title card plus occasional factual labels for dates, places or names are intended - they are not '
-              'captions and never a defect. Word captions are deliberately NOT burned in: the subtitles are a separate '
+              'title card plus occasional accurate factual labels for dates, places or names are intended graphics. '
+              'Check their accuracy. Lettering drawn into an illustration (such as invented bylines on a book) is '
+              'an asset defect: describe the offending lettering and ask for the same story beat with a text-free '
+              'prop. For a defect seen in a sampled frame, use its listed timestamp verbatim as the numeric start '
+              'so an artwork repair targets the picture actually shown. '
+              'Word captions are deliberately NOT burned in: the subtitles are a separate '
               '.srt file uploaded to YouTube. So rate captions 5 unless you see word-by-word caption text or slam-in '
               'words in the frames, or a title card that is cut off, misspelt or unreadable. '
               'Use null for voice and audio (you cannot hear). Return JSON {"ratings": {"story": {"rating": n, '
