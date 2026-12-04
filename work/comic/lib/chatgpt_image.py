@@ -103,12 +103,12 @@ def _fill_prompt(n, page, text, tries=3):
     raise RuntimeError(f'ChatGPT was not ready: {problem}; no picture request was sent')
 
 
-def _clear_composer(n, page, attach, seconds=SETUP_SECONDS):
+def _clear_composer(n, page, attach, seconds=None):
     """Wait for a usable, empty composer before any attachment or prompt.
     A new ChatGPT chat restores the last prompt (often the picture another tab just sent) as an unsent draft;
     the long draft grows the composer until its own toolbar covers the textbox, so the next fill is refused.
     Only the composer's own text and attachments are cleared; nothing is sent."""
-    deadline = time.monotonic() + seconds
+    deadline = time.monotonic() + (SETUP_SECONDS if seconds is None else seconds)
     problem = 'the composer did not load'
     while True:
         s = snap(n, page)

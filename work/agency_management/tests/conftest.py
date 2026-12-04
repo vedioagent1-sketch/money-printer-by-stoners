@@ -162,3 +162,11 @@ def pytest_collection_modifyitems(config, items):
     for item in items:
         if item.get_closest_marker('kernel_oom'):
             item.add_marker(skip)
+
+
+@pytest.fixture(autouse=True)
+def _no_real_cast_check(monkeypatch):
+    """The comic art step's cast check asks an AI to compare pictures; tests use fake pictures and never call an AI.
+    Tests of the check itself replace this stub."""
+    from studio import stages_comic
+    monkeypatch.setattr(stages_comic, '_likeness', lambda folder, cast: {k: {'match': True, 'why': ''} for k in cast})
