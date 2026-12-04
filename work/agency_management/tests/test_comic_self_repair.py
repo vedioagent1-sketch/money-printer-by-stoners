@@ -74,6 +74,21 @@ def test_first_picture_of_a_place_is_the_setting_reference_for_the_rest(cfg, tmp
     assert 'SETTING' not in by_key['A1'][0]
 
 
+def test_text_free_art_rule_overrides_an_existing_brief_and_redraw_note(cfg, tmp_path, monkeypatch):  # noqa: F811
+    brief = "An open book with a portrait on one page and the creators' names on the title leaf."
+    ctx, folder, calls = art_ctx(cfg, tmp_path, monkeypatch,
+                                 {'A1': {'prompt': brief, 'characters': []}}, ['A1'])
+    note = 'Remove the invented bylines or use verified credits.'
+    write_json(folder / 'art' / 'redraw.json', {'keys': ['A1'], 'notes': {'A1': note}})
+
+    assert C.art(ctx).startswith('1/1 pictures')
+    prompt = next(prompt for key, prompt, _ in calls if key == 'A1')
+    scene, rule = prompt.split('FINAL ART RULE:')
+    assert note in scene and brief in scene
+    assert 'Ignore any request for visible text in the scene brief, correction or references.' in rule
+    assert 'Do not draw titles, creator credits' in rule
+
+
 def test_wrong_cast_is_redrawn_once_and_kept_for_the_record(cfg, tmp_path, monkeypatch):  # noqa: F811
     scenes = {'A1': {'prompt': 'Reed at the bench.', 'characters': ['REED']},
               'A2': {'prompt': 'An empty street.', 'characters': []}}

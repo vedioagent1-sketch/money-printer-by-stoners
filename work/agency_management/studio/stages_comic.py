@@ -301,6 +301,8 @@ landscape composition and never call a shot "vertical" or "portrait-format". Giv
 pictures set in the same place share the same id, so the place (doors, walls, materials, light) stays the same.
 Give action shots visibly different starting and ending states. Start a reveal with the thing still hidden.
 Use original in-world props, documentary details and visual consequences rather than blank cards or generic backgrounds.
+Describe books and other printed props through their illustrations, shapes and materials. Never request lettering
+in an art prompt. Put verified on-screen text in the separate long-video graphics.
 Never name a recognizable outfit or exact faceplate in a visual brief. Keep the story's names in the narration and use
 independently designed figures or documentary objects for the art.
 For every art key, provide a cue of 2–12 exact consecutive words from that chapter’s narration, unique in that chapter. Cues must follow art order and be separated enough for a shot. The picture must show the action or subject in that phrase, not a later event.
@@ -506,7 +508,10 @@ def art(ctx: Ctx, *, opening_budget=None) -> str:
         text = (f'Create an image. Generate exactly ONE image, landscape 3:2 (1536x1024). Do not ask questions.\n\n'
                 f'{style_prompt}\n\n{cast_line}\n\n' + ''.join(n + '\n\n' for n in notes))
         brief = (reworded.get(key) or {}).get('prompt') or s['prompt']
-        if one(key, text + _landscape(brief), styles + ([ref] if ref else []) + extra):
+        text_free = ('\n\nFINAL ART RULE: Ignore any request for visible text in the scene brief, correction or '
+                     'references. Show book covers, pages, spines, tags and signs with illustrations or blank surfaces. '
+                     'Do not draw titles, creator credits, issue numbers, labels or simulated writing.')
+        if one(key, text + _landscape(brief) + text_free, styles + ([ref] if ref else []) + extra):
             return True
         failed = receipts['pictures'].get(key) or {}
         if not bulk or key in reworded or not (failed.get('refused') or failed.get('chat')):
@@ -523,7 +528,7 @@ def art(ctx: Ctx, *, opening_budget=None) -> str:
             reworded[key] = {'prompt': new, 'was': s['prompt'], 'why': str(failed.get('why') or '')[:200],
                              'at': now_iso()}
             write_json(reworded_path, reworded)
-        return one(key, text + _landscape(new), styles + ([ref] if ref else []) + extra)
+        return one(key, text + _landscape(new) + text_free, styles + ([ref] if ref else []) + extra)
 
     likeness_path = ctx.dir / 'art' / 'likeness.json'
 
