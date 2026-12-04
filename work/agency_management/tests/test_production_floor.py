@@ -80,3 +80,22 @@ def test_floor_reports_current_script_and_hides_previous_remake_art(tmp_path, mo
     assert job['artwork'] == [] and job['review']['message'] == ''
     write_json(report, {'stage':'script','note':'Writing the new script','at':'2026-12-04T01:00:01'})
     assert pf.snapshot('L20261202_1')['job']['stage_note'] == 'Writing the new script'
+
+
+def test_timeline_shows_holds_self_repairs_and_fixes_newest_first(tmp_path):
+    import json
+    (tmp_path / 'reports').mkdir()
+    (tmp_path / 'art').mkdir()
+    (tmp_path / 'interventions.jsonl').write_text('\n'.join(json.dumps(x) for x in [
+        {'at': '2026-12-04T09:00:00', 'kind': 'stop', 'by': 'owner (My channel)', 'detail': 'art stopped from My channel'},
+        {'at': '2026-12-04T11:39:35+05:00', 'by': 'claude', 'what': 'fixed long pictures; backup /home/me/x/y.py'},
+        {'at': '2026-12-04T11:39:36', 'kind': 'retry', 'by': 'operator (command line)', 'detail': 'python -m studio retry'},
+    ]) + '\nnot json\n')
+    write_json(tmp_path / 'art' / 'reworded.json', {'A72': {'prompt': 'secret', 'why': 'refused', 'at': '2026-12-04T10:00:00'}})
+    (tmp_path / 'reports' / 'render.md').write_text('## Error\n- 2026-12-04T11:37:34: HELD: a picture holds 11.1 s\n'
+                                                     '- 2026-12-04T11:38:00: stopped by the owner\n')
+    tl = pf._timeline(tmp_path)
+    assert [x['who'] for x in tl] == ['operator', 'claude', 'factory_check', 'factory_fix', 'owner']
+    assert tl[2]['text'] == 'Render stopped: a picture holds 11.1 s'
+    assert 'A72' in tl[3]['text'] and 'secret' not in tl[3]['text']
+    assert '/home/' not in tl[1]['text'] and tl[4]['text'] == 'Art stopped'

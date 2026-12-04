@@ -104,10 +104,17 @@ def shot_clip(shot, layout, tmp, i):
             inp = ([] if motion else ['-stream_loop', '-1']) + ['-i', str(src)]
         timeline = (f'trim=duration={motion:.6f},setpts=PTS-STARTPTS,'
                     f'tpad=stop_mode=clone:stop_duration={dur:.6f},' if motion else '')
+        fg = f'scale={W}:{box_h}:force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1'
+        if still and shot.get('view'):
+            # a later view of a long-held picture: a slow pull-back (odd views) or push-in (even views) that only ever
+            # shrinks the whole picture inside the frame - the screen changes, no pixel of the picture is cropped
+            k = f'(1-0.08*on/{n})' if shot['view'] % 2 else f'(0.92+0.08*on/{n})'
+            fg = (f"scale=w='trunc({W}*{k}/2)*2':h='trunc({box_h}*{k}/2)*2':force_original_aspect_ratio=decrease"
+                  f':eval=frame,setsar=1').replace('on/', 'n/')
         expr = (f'[0:v]fps={FPS},{timeline}split=2[a][b];'
                 f'[a]scale={W//4}:{H//4}:force_original_aspect_ratio=increase,crop={W//4}:{H//4},'
                 f'gblur=sigma=12,eq=brightness=-0.25:saturation=0.74,scale={W}:{H},setsar=1[bg];'
-                f'[b]scale={W}:{box_h}:force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1[fg];'
+                f'[b]{fg}[fg];'
                 f'[bg][fg]overlay=(W-w)/2:{y},setsar=1,format=yuv420p[v]')
         run(['ffmpeg', '-nostdin', '-v', 'error', '-y', '-threads', '2', *inp,
              '-filter_complex_threads', '2', '-filter_complex', expr, '-map', '[v]', '-frames:v', str(n), '-an',
@@ -208,41 +215,63 @@ def ass(spec, path):
              '0,5,40,40,0,1', '',
              '[Events]', 'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text']
     words = spec['words'] if spec.get('captions', True) else []      # long videos: subtitles go in a separate .srt
+    # Kinetic typography (owner, 4 Dec 2026): every caption and every on-screen text is animated, never static.
+    # Captions build word by word as they are spoken (each word slides up, pops with a small overshoot and comes into
+    # focus); the red box pops under the spoken word; the group leaves together. Titles reveal from the centre with a
+    # tracking (letter-spacing) close-up, blur-in and a drawn accent bar; labels wipe in left to right; callouts slam.
     gs = groups(words, 4 if layout == 'short' else 6, 24 if layout == 'short' else 40)
     measure = _measurer(cap)
+    rise = round(cap * 0.45)
     for g in gs:
         g0, g1 = g[0]['start'], g[-1]['end'] + 0.05
         toks = [w['word'].upper() for w in g]
-        base = ' '.join(toks)
-        lines.append(f'Dialogue: 1,{ts(g0)},{ts(g1)},Cap,,0,0,0,,{{\\an2\\pos({W // 2},{cap_y})}}{base}')
-        total_w = measure(base)
+        total_w = measure(' '.join(toks))
         x = W / 2 - total_w / 2
         for i, (w, tok) in enumerate(zip(g, toks)):
-            w1 = g[i + 1]['start'] if i + 1 < len(g) else g1
+            w1 = max(g0, g[i + 1]['start'] - 0.05) if i + 1 < len(g) else g1
             ww = measure(tok)
-            lines.append(f'Dialogue: 0,{ts(w["start"])},{ts(w1)},Box,,0,0,0,,{{\\an2\\pos({x + ww / 2:.0f},{cap_y})\\1a&HFF&}}{tok}')
+            xc = round(x + ww / 2)
+            on = max(g0, w['start'] - 0.05)
+            lines.append(f'Dialogue: 1,{ts(on)},{ts(g1)},Cap,,0,0,0,,'
+                         f'{{\\an2\\move({xc},{cap_y + rise},{xc},{cap_y},0,150)\\blur6\\t(0,150,\\blur0)'
+                         f'\\fscx70\\fscy70\\t(0,110,\\fscx112\\fscy112)\\t(110,200,\\fscx100\\fscy100)\\fad(90,140)}}{tok}')
+            lines.append(f'Dialogue: 0,{ts(on)},{ts(w1)},Box,,0,0,0,,'
+                         f'{{\\an2\\move({xc},{cap_y + rise},{xc},{cap_y},0,150)\\1a&HFF&\\fscx60\\fscy60\\t(0,90,\\fscx108\\fscy108)'
+                         f'\\t(90,160,\\fscx100\\fscy100)}}{tok}')
             x += ww + measure(' ')
     for t in spec.get('titles', []):
+        dur = max(0.4, t['end'] - t['start'])
+        out_at = round(dur * 1000) - 260
         if layout == 'long' and t.get('kind') == 'label':
             y = round(H * .055)
             size = round(H * .052)
             txt = t['text'].upper()
+            tw = _measurer(size)(txt) + 2 * size
+            x0, x1 = round(W / 2 - tw / 2), round(W / 2 + tw / 2)
             lines.append(f'Dialogue: 2,{ts(t["start"])},{ts(t["end"])},Title,,0,0,0,,'
-                         rf'{{\an8\pos({W // 2},{y})\fs{size}\bord2\shad1}}{txt}')
+                         rf'{{\an8\pos({W // 2},{y})\fs{size}\bord2\shad1\blur5\t(0,220,\blur0)'
+                         rf'\clip({x0},0,{x0 + 1},{round(H * .2)})\t(0,480,0.7,\clip({x0},0,{x1},{round(H * .2)}))'
+                         rf'\fad(0,220)}}{txt}')
             continue
         y = round(H * (0.10 if t.get('pos', 'top') == 'top' else 0.42))
         txt = t['text'].upper().replace('\n', '\\N')
-        pop = '{\\fscx70\\fscy70\\t(0,180,\\fscx100\\fscy100)\\fad(120,200)}'
-        lines.append(f'Dialogue: 2,{ts(t["start"])},{ts(t["end"])},Title,,0,0,0,,{{\\an8\\pos({W // 2},{y})}}{pop}{txt}')
-        lines.append(f'Dialogue: 2,{ts(t["start"] + 0.12)},{ts(t["end"])},Title,,0,0,0,,'
-                     f'{{\\an7\\pos({W // 2 - 160},{y + round(title * 1.25 * (txt.count(chr(92) + "N") + 1))})'
-                     f'\\p1\\bord0\\shad0\\1c{ass_color(RED)}\\fad(80,200)}}m 0 0 l 320 0 320 12 0 12{{\\p0}}')
+        rows = txt.count('\\N') + 1
+        band = round(title * 1.3 * rows) + 40
+        reveal = (rf'\clip({W // 2 - 2},{y - 20},{W // 2 + 2},{y + band})'
+                  rf'\t(0,420,0.6,\clip(0,{y - 20},{W},{y + band}))')
+        lines.append(f'Dialogue: 2,{ts(t["start"])},{ts(t["end"])},Title,,0,0,0,,'
+                     f'{{\\an8\\pos({W // 2},{y}){reveal}\\blur10\\t(0,300,\\blur0)\\fsp22\\t(0,520,0.5,\\fsp1)'
+                     f'\\t({max(0, out_at)},{round(dur * 1000)},\\blur8)\\fad(0,260)}}{txt}')
+        bar_y = y + round(title * 1.25 * rows)
+        lines.append(f'Dialogue: 2,{ts(t["start"] + 0.15)},{ts(t["end"])},Title,,0,0,0,,'
+                     f'{{\\an8\\pos({W // 2},{bar_y})\\p1\\bord0\\shad0\\1c{ass_color(RED)}\\fscx0'
+                     f'\\t(0,420,0.5,\\fscx100)\\fad(0,220)}}m 0 0 l 320 0 320 12 0 12{{\\p0}}')
     for c in spec.get('callouts', []):
         col = ass_color(c.get('color', RED))
         y = round(H * (0.40 if layout == 'long' else 0.24))
         lines.append(f'Dialogue: 3,{ts(c["at"])},{ts(c["at"] + c.get("dur", 1.2))},Call,,0,0,0,,'
-                     f'{{\\an5\\pos({W // 2},{y})\\fscx180\\fscy180\\t(0,140,\\fscx100\\fscy100)\\fad(0,220)\\3c{col}}}'
-                     f'{c["text"].upper()}')
+                     f'{{\\an5\\pos({W // 2},{y})\\fscx180\\fscy180\\frz-6\\blur4\\t(0,140,\\fscx100\\fscy100\\frz0\\blur0)'
+                     f'\\fad(0,220)\\3c{col}}}{c["text"].upper()}')
     Path(path).write_text('\n'.join(lines) + '\n', encoding='utf-8')
 
 

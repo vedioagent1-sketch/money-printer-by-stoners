@@ -5,6 +5,7 @@ from functools import lru_cache
 from io import BytesIO
 from pathlib import Path
 from typing import Any
+import json
 import re
 from urllib.parse import urlencode
 
@@ -121,6 +122,82 @@ def _progress(folder: Path, stages: dict[str, Any]) -> dict[str, Any]:
             'shot': shot, 'chapter': chapter, 'layout': layout, 'artwork_key': artwork_key}
 
 
+STAGE_NAMES = {'research': 'Research', 'script': 'Script', 'art': 'Artwork', 'animate': 'Animation', 'voice': 'Narration',
+               'render': 'Render', 'review': 'Quality review', 'shorts': 'Shorts', 'package': 'Package', 'upload': 'Publishing'}
+REPORT_LINE = re.compile(r'^- (\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)[^:]*: (.+)$')
+PATHS = re.compile(r'(?:[A-Za-z]:)?(?:/[\w.@~-]+){2,}/?')
+
+
+def _clean(text: object, limit: int = 240) -> str:
+    """One readable line for the browser: no local paths, no runaway length."""
+    out = PATHS.sub('…', ' '.join(str(text or '').split()))
+    return out if len(out) <= limit else out[:limit - 1].rstrip() + '…'
+
+
+def _who(by: str) -> str:
+    low = by.lower()
+    if 'claude' in low:
+        return 'claude'
+    if low.startswith('owner'):
+        return 'owner'
+    if low.startswith('operator'):
+        return 'operator'
+    return 'factory_fix' if 'factory' in low else 'owner'
+
+
+def _timeline(folder: Path, limit: int = 40) -> list[dict[str, str]]:
+    """What happened to this video, newest first, in plain words: problems the factory caught (a stage stopped or was
+    held), repairs it made on its own, fixes Claude deployed, and the owner's stops and re-runs (owner, 4 Dec 2026:
+    the dashboard must show this without asking)."""
+    items: list[dict[str, str]] = []
+
+    def add(at: object, who: str, text: str) -> None:
+        if isinstance(at, str) and re.match(r'\d{4}-\d\d-\d\dT\d\d:\d\d', at) and text:
+            items.append({'at': at[:19], 'who': who, 'text': _clean(text)})
+
+    try:
+        lines = (folder / 'interventions.jsonl').read_text(encoding='utf-8').splitlines()[-400:]
+    except OSError:
+        lines = []
+    for line in lines:
+        try:
+            rec = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(rec, dict):
+            continue
+        by, kind = str(rec.get('by') or ''), str(rec.get('kind') or '')
+        who = _who(by)
+        if 'what' in rec:
+            text = str(rec['what'])
+        elif kind == 'retry':
+            text = 'Stopped stage given fresh tries'
+        else:
+            text = str(rec.get('detail') or kind)
+        if who == 'owner':
+            text = text.replace(' from My channel', '')
+        add(rec.get('at'), who, text[:1].upper() + text[1:])
+    reworded = _dict(jload(folder / 'art' / 'reworded.json'))
+    for key, rec in reworded.items():
+        rec = _dict(rec)
+        if ART.fullmatch(str(key)):
+            why = str(rec.get('why') or 'it failed').rstrip('.')
+            add(rec.get('at'), 'factory_fix', f'Picture {key} failed ({why}). The factory reworded its prompt and drew it '
+                                              'again on its own.')
+    for stage, name in STAGE_NAMES.items():
+        try:
+            text = (folder / 'reports' / f'{stage}.md').read_text(encoding='utf-8')
+        except OSError:
+            continue
+        for line in text.splitlines():
+            m = REPORT_LINE.match(line)
+            if m and 'stopped by the owner' not in m.group(2):
+                msg = m.group(2).replace('HELD: ', '').strip().rstrip(':')
+                add(m.group(1), 'factory_check', f'{name} stopped: {msg}')
+    items.sort(key=lambda x: x['at'], reverse=True)
+    return items[:limit]
+
+
 def snapshot(job: str | None = None) -> dict[str, Any]:
     if job is None:
         folder, state = _recent()
@@ -155,7 +232,8 @@ def snapshot(job: str | None = None) -> dict[str, Any]:
                     'status': state.get('status') or 'pending', 'stage': stage,
                     'stage_status': cur.get('status') or 'pending', 'stage_note': stage_note, 'artwork': artwork,
                     'artwork_total': len(files), 'render': _progress(folder, stages),
-                    'review': {'status': rv.get('status') or 'pending', 'message': message}}}
+                    'review': {'status': rv.get('status') or 'pending', 'message': message},
+                    'timeline': _timeline(folder)}}
 
 
 @lru_cache(maxsize=80)

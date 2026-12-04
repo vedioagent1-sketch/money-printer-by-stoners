@@ -214,7 +214,10 @@ def shots_for(ep, ch, words, dur, offset=0.0, max_len=3.6):
             s0 = end
             if s0 >= s1:
                 continue
-        n = 1 if ch.get('cues') is not None else min(4, max(1, round((s1 - s0) / max_len + 0.49)))     # at most 4 cuts on one picture (judge-video)
+        # a cued picture stays one shot unless its line is long: then it cuts between views of the same picture so the
+        # screen changes at least every ~5 s (technical QC holds a single picture over 6 s)
+        n = (max(1, -int(-(s1 - s0) // 5.0)) if ch.get('cues') is not None
+             else min(4, max(1, round((s1 - s0) / max_len + 0.49))))     # at most 4 cuts on one picture (judge-video)
         # one picture, several shots: cut between a wide view and a close-up on the figure, each moving one way,
         # never the same view sliding back and forth (owner, 2 Dec 2026: "still image bouncing left right")
         plan = [('wide', ('in', 'out')[ai % 2]), ('close', 'in'), ('medium', ('left', 'right')[ai % 2]), ('close', 'out'),
@@ -224,8 +227,11 @@ def shots_for(ep, ch, words, dur, offset=0.0, max_len=3.6):
             b = s0 + (s1 - s0) * (j + 1) / n
             src = clip if (j == 0 and approved is None and clip.is_file()) else still
             frame, move = plan[j % len(plan)]
-            shots.append({'src': str(src), 'start': round(a + offset, 3), 'end': round(b + offset, 3),
-                          'move': move, 'frame': frame, 'safe_frame': ch.get('cues') is not None})
+            shot = {'src': str(src), 'start': round(a + offset, 3), 'end': round(b + offset, 3),
+                    'move': move, 'frame': frame, 'safe_frame': ch.get('cues') is not None}
+            if j and ch.get('cues') is not None:
+                shot['view'] = j
+            shots.append(shot)
             k += 1
     return shots
 

@@ -72,3 +72,14 @@ a:focus-visible,.node:focus-visible{outline:2px solid var(--acid);outline-offset
 .current-step .sub:empty { display:none; }
 .current-step .chip { flex:none; }
 .current-step.active .chip { color:var(--acid); }
+
+/* What happened: every hold, self-repair and fix, newest first */
+.timeline{margin-top:18px}.timeline .boardbar{flex-wrap:wrap;gap:10px}
+.tl-key{display:flex;flex-wrap:wrap;gap:6px}.tl-key i{font:700 9px ui-monospace,monospace;font-style:normal;padding:4px 7px;border-radius:999px;border:1px solid currentColor}
+.tl{list-style:none;margin:12px 0 0;padding:0;display:grid;gap:6px;max-height:460px;overflow:auto;overscroll-behavior:contain}
+.tl li{display:grid;grid-template-columns:112px 150px 1fr;gap:12px;align-items:baseline;padding:10px 12px;border-radius:10px;
+  background:#ffffff06;border:1px solid var(--hair);border-left:3px solid currentColor;font-size:13px;line-height:1.4}
+.tl li span{color:#efe7f7}.tl time{color:var(--mist);font:600 11px ui-monospace,monospace}.tl b{font:800 10px ui-monospace,monospace;letter-spacing:.04em;text-transform:uppercase}
+.tl .tl-empty{display:block;color:var(--mist);border-left-color:var(--hair)}
+.t-factory_check{color:#ff8a7a}.t-factory_fix{color:#a3f186}.t-claude{color:#c9a7ff}.t-owner{color:#7cc8ff}.t-operator{color:#d9cfa0}
+@media(max-width:750px){.tl li{grid-template-columns:1fr;gap:3px}}

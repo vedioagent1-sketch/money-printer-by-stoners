@@ -166,6 +166,31 @@ function renderDesk(render, rStage, review) {
     blockedStates.test(rStage) ? 'Blocked' : 'Waiting');
 }
 
+const WHO = {factory_check: 'Factory caught', factory_fix: 'Factory fixed itself', claude: 'Claude fixed', owner: 'You', operator: 'Retry'};
+let timelineKey = '';
+function renderTimeline(list) {
+  const rows = (Array.isArray(list) ? list : []).filter(x => x && WHO[x.who] && typeof x.text === 'string' && typeof x.at === 'string');
+  const key = JSON.stringify(rows);
+  if (key === timelineKey) return;
+  timelineKey = key;
+  const ol = el('timeline');
+  if (!rows.length) {
+    const li = document.createElement('li'); li.className = 'tl-empty'; li.textContent = 'Nothing has happened to this video yet.';
+    ol.replaceChildren(li); return;
+  }
+  ol.replaceChildren(...rows.map(x => {
+    const li = document.createElement('li'); li.className = 't-' + x.who;
+    const when = document.createElement('time'); when.dateTime = x.at.slice(0, 19);
+    const d = new Date(x.at.slice(0, 19));
+    when.textContent = isNaN(d) ? x.at.slice(0, 16).replace('T', ' ') :
+      d.toLocaleString([], {day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit'});
+    const tag = document.createElement('b'); tag.textContent = WHO[x.who];
+    const text = document.createElement('span'); text.textContent = readable(x.text);
+    li.append(when, tag, text);
+    return li;
+  }));
+}
+
 function process(job) {
   const id = job && String(job.id);
   const sameJob = hadSnapshot && id === priorJob;
@@ -206,6 +231,7 @@ function process(job) {
   el('nodeArt').classList.toggle('hot', artActive);
   refreshThumbs(snapshot);
   renderDesk(render, rStage, review);
+  renderTimeline(job?.timeline);
   const summary = !job ? 'No production is currently available.' :
     (readable(job.stage_note) || readable(review.message) || (render.active === true ? 'Render desk: ' + (human(render.phase) || 'processing') + '.' :
       stage ? human(stage) + ' · ' + shortStatus(state) : shortStatus(job.status)));
