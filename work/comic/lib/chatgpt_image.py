@@ -216,6 +216,8 @@ def picture_state(snapshot):
         return 'refused'
     if LIMIT.search(response):
         return 'limit'
+    if GEN_FAILED.search(response):              # ChatGPT gave up on this picture (no reason given): no image is coming
+        return 'failed'
     if re.search(r'button "Stop(?: streaming| generating| response)?"', response + composer, re.IGNORECASE):
         return 'active'
     # A ready composer plus a response header with no reply body is not active generation.
@@ -252,6 +254,20 @@ def _save_image(n, page, dst):
         candidate.replace(dst)
 
 
+def _limit_over(rec):
+    """The reset time ChatGPT gave for its limit has passed (no time given: three hours after the request)."""
+    import datetime as dt
+    try:
+        until = dt.datetime.fromisoformat(str(rec.get('limit_until') or ''))
+    except ValueError:
+        stem = str(rec.get('stem') or '')[:15]
+        try:
+            until = dt.datetime.strptime(stem, '%Y%m%d-%H%M%S') + dt.timedelta(hours=3)
+        except ValueError:
+            return False
+    return dt.datetime.now() >= until
+
+
 def recover_pending(ep, key, text):
     """Recover the latest matching sent request, never post another one here."""
     ep = Path(ep)
@@ -266,6 +282,8 @@ def recover_pending(ep, key, text):
         if (not isinstance(rec, dict) or rec.get('prompt_sha256') != prompt_hash
                 or rec.get('images') or not rec.get('sent')):
             continue
+        if rec.get('failed') or (rec.get('limit') and _limit_over(rec)):
+            continue                             # no picture is coming from that request: a new one may be sent
         if rec.get('refused') or rec.get('limit'):
             return rec
         counts = rec.get('recovery_checks', 0)
@@ -294,6 +312,8 @@ def recover_pending(ep, key, text):
             if state == 'limit':                 # no picture was made: ChatGPT's own limit (it says when it resets)
                 rec.update(error='ChatGPT picture limit reached - no image', limit=True,
                            limit_until=limit_until(shot), waiting=False)
+            elif state == 'failed':
+                rec.update(error=FAILED_MESSAGE, failed=True, waiting=False)
             elif state == 'ready':
                 _save_image(n, page, dst)
                 rec.update(images=[{'file': f'inbox/{key}.png', 'sha256': hashlib.sha256(dst.read_bytes()).hexdigest()}],
@@ -433,6 +453,8 @@ def tidy(ep):
 
 
 LIMIT = re.compile(r"(hit|reached) (the|your)[^.]{0,40}limit|image generation limit|try again (later|in|after)", re.I)
+GEN_FAILED = re.compile(r'Image generation failed', re.I)
+FAILED_MESSAGE = 'ChatGPT: image generation failed - no image was made'
 LIMIT_RESET = re.compile(r'resets?\s+in:?\s*(?:(\d+)\s*hours?)?\s*(?:and\s*)?(?:(\d+)\s*min)', re.I)
 
 
@@ -460,7 +482,7 @@ def draw(ep, key, text, refs, ledger=None, progress=None, *, keep_chat=False):
     prompt_hash = hashlib.sha256(text.encode()).hexdigest()
     (ep / 'art/raw' / f'{stem}.prompt.txt').write_text(text)
     t0, saved, err, chat, sent, refused, limit = time.time(), [], '', '', False, False, False
-    until = ''
+    until, failed = '', False
     page = None
     try:
         # BrowserOS uses foreground controls for attachments and clicks.
@@ -521,6 +543,9 @@ def draw(ep, key, text, refs, ledger=None, progress=None, *, keep_chat=False):
                 limit = True
                 until = limit_until(snapshot)
                 raise RuntimeError('ChatGPT picture limit reached - no image')
+            if state == 'failed':
+                failed = True
+                raise RuntimeError(FAILED_MESSAGE)
             if progress and state != last_state:
                 details = {'active': 'ChatGPT is drawing',
                            'blank': 'ChatGPT has not replied; checking without resending',
@@ -543,7 +568,7 @@ def draw(ep, key, text, refs, ledger=None, progress=None, *, keep_chat=False):
         deleted = ''
         if page is not None and 'took over this page' not in err.lower():
             with _BROWSER_INTERACTION:
-                if not keep_chat and '/c/' in chat and (saved or refused or limit):   # picture saved, or none coming: chat not needed
+                if not keep_chat and '/c/' in chat and (saved or refused or limit or failed):   # picture saved, or none coming: chat not needed
                     try:
                         delete_chat(n, page)
                         deleted = time.strftime('%Y-%m-%dT%H:%M:%S')
@@ -556,8 +581,8 @@ def draw(ep, key, text, refs, ledger=None, progress=None, *, keep_chat=False):
     rec = {'stem': stem, 'host': 'chatgpt-web-chat', 'purpose': f'{ep.name} illustration {key}', 'key': key,
            'seconds': round(time.time() - t0, 1), 'returncode': 0 if saved else 1, 'images': saved,
            'prompt_sha256': prompt_hash, 'error': err, 'sent': sent,
-           'refused': refused, 'limit': limit, 'limit_until': until, 'chat': chat, 'chat_deleted': deleted,
-           'waiting': bool(sent and chat and not (saved or refused or limit))}
+           'refused': refused, 'limit': limit, 'limit_until': until, 'failed': failed, 'chat': chat,
+           'chat_deleted': deleted, 'waiting': bool(sent and chat and not (saved or refused or limit or failed))}
     _receipt(raw_path, rec)
     if ledger:
         with Path(ledger).open('a') as f:

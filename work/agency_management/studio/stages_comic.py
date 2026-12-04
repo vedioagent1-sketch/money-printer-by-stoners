@@ -94,6 +94,22 @@ def _budget(ctx: Ctx) -> dict[str, int]:
 EXTRA_PICTURES = 'extra_pictures.json'
 
 
+FAILED_IN_A_ROW = 3
+FAILED_REST_MINUTES = 30
+
+
+def _charged(rec: dict) -> bool:
+    """A request uses the picture allowance unless nothing was sent or ChatGPT made no picture (limit, failure)."""
+    return rec.get('sent', True) is not False and not rec.get('limit') and not rec.get('failed')
+
+
+def _failing(folder: Path) -> bool:
+    """ChatGPT's last FAILED_IN_A_ROW finished requests all failed: it is struggling, so drawing rests."""
+    done = [r for r in (read_json(f) or {} for f in sorted((folder / 'art' / 'raw').glob('*.json')))
+            if r.get('images') or r.get('failed') or r.get('refused') or r.get('limit')]
+    return len(done) >= FAILED_IN_A_ROW and all(r.get('failed') for r in done[-FAILED_IN_A_ROW:])
+
+
 def _limit_until(rec: dict) -> dt.datetime:
     """When ChatGPT's picture limit resets (from its reply), else three hours from now."""
     try:
@@ -411,9 +427,8 @@ def art(ctx: Ctx, *, opening_budget=None) -> str:
     reworded_path = ctx.dir / 'art' / 'reworded.json'
     reworded = read_json(reworded_path) or {}
 
-    # a request ChatGPT turned away at its daily limit made no picture and does not use the allowance
-    charged = sum(1 for f in (ctx.dir / 'art' / 'raw').glob('*.json')
-                  if (read_json(f) or {}).get('sent', True) is not False and not (read_json(f) or {}).get('limit'))
+    # a request ChatGPT turned away (its daily limit, or "image generation failed") made no picture: not charged
+    charged = sum(1 for f in (ctx.dir / 'art' / 'raw').glob('*.json') if _charged(read_json(f) or {}))
 
     def picture_progress(message):
         with receipt_lock:
@@ -445,12 +460,16 @@ def art(ctx: Ctx, *, opening_budget=None) -> str:
             raise
         with receipt_lock:
             receipts['pictures'][key] = {'ok': bool(rec['images']), 'why': rec['error'][:200], 'chat': rec['chat'],
-                                         'refused': bool(rec.get('refused'))}
+                                         'refused': bool(rec.get('refused')), 'failed': bool(rec.get('failed'))}
             write_json(ctx.dir / 'art_receipts.json', receipts)
         if rec.get('waiting'):
             raise Wait(f'Waiting for original picture {key}: {rec["error"] or "no finished image yet"}')
         if comic_pilot.enabled(sc) and not bulk and (rec.get('refused') or rec.get('recovery_checks')) and not rec['images']:
             raise Hold(f'Opening picture {key}: {rec["error"]}')
+        if rec.get('failed') and _failing(ctx.dir):  # ChatGPT keeps failing: rest, then try again
+            raise LimitError('chatgpt', f'ChatGPT failed {FAILED_IN_A_ROW} pictures in a row - drawing rests '
+                             f'{FAILED_REST_MINUTES} minutes, then continues', dt.datetime.now()
+                             + dt.timedelta(minutes=FAILED_REST_MINUTES))
         if rec.get('limit'):                     # ChatGPT's own daily limit: wait until it resets (its reply says when)
             raise LimitError('chatgpt', 'ChatGPT picture limit reached - drawing continues when it resets',
                              _limit_until(rec))
@@ -692,6 +711,9 @@ def art(ctx: Ctx, *, opening_budget=None) -> str:
     missing = [k for k in keys if not (inbox / f'{k}.png').is_file()]
     unsent = [k for k in missing if BROWSER_DOWN.search(str((receipts['pictures'].get(k) or {}).get('why') or ''))
               and not (receipts['pictures'].get(k) or {}).get('chat')]
+    failed = [k for k in missing if (receipts['pictures'].get(k) or {}).get('failed')]
+    if failed:                       # ChatGPT gave up on these (no picture made, not charged): draw them again
+        raise Wait(f"ChatGPT failed to draw {len(failed)} picture(s) ({', '.join(failed[:8])}) - drawing them again")
     if unsent:                       # never sent (the browser could not be reached): try again later, never carry on
         raise Wait(f"paused: ChatGPT/the browser could not be reached for {len(unsent)} picture(s) "
                    f"({', '.join(unsent[:8])}); nothing was sent - drawing continues by itself when it is back")

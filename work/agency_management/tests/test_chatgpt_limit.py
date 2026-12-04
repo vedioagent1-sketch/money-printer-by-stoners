@@ -53,3 +53,52 @@ def test_limit_turnaways_do_not_use_the_allowance_and_the_art_step_waits_until_t
     write_json(raw / 'a-A2.json', {'sent': True, 'images': [], 'limit': True})
     write_json(raw / 'a-A3.json', {'sent': False})
     assert floor_insights.allowance(tmp_path)['used'] == 1
+
+
+FAILED_REPLY = ('region "Conversation"\n- heading "ChatGPT said:"\n- paragraph: Image generation failed\n'
+                '- button "Try again"')
+
+
+def _sent(tmp_path, stem, **extra):
+    path = tmp_path / f'art/raw/{stem}.json'
+    write_json(path, {'stem': stem, 'key': 'A21', 'sent': True, 'images': [], 'chat': URL,
+                      'prompt_sha256': hashlib.sha256(PROMPT.encode()).hexdigest(), **extra})
+    return path
+
+
+def test_image_generation_failed_is_recognised_and_the_picture_can_be_drawn_again(tmp_path, monkeypatch):
+    assert image.picture_state(FAILED_REPLY) == 'failed'
+    assert image.picture_state(LIMIT_REPLY) == 'limit'                       # the limit reply also says "failed"
+    (tmp_path / 'art/inbox').mkdir(parents=True)
+    path = _sent(tmp_path, '20261205-020642-A21', error='no image after 10 minutes')
+    n = Mock()
+    n.run.return_value = 7
+    n.call.side_effect = lambda name, _: {'pages': [{'page': 7, 'url': URL}]} if name == 'tabs' else {}
+    monkeypatch.setattr(image, 'Neo', lambda: n)
+    monkeypatch.setattr(image, 'snap', lambda *_: FAILED_REPLY)
+    rec = image.recover_pending(tmp_path, 'A21', PROMPT)
+    assert rec['failed'] and not rec['waiting'] and read_json(path)['failed']
+    monkeypatch.setattr(image, 'Neo', Mock(side_effect=AssertionError('nothing left to recover')))
+    assert image.recover_pending(tmp_path, 'A21', PROMPT) is None              # a new request may be sent
+
+
+def test_a_limit_is_kept_until_its_reset_time_then_the_picture_can_be_drawn_again(tmp_path):
+    (tmp_path / 'art/inbox').mkdir(parents=True)
+    soon = (dt.datetime.now() + dt.timedelta(minutes=30)).isoformat(timespec='minutes')
+    path = _sent(tmp_path, '20261205-020642-A21', limit=True, limit_until=soon)
+    assert image.recover_pending(tmp_path, 'A21', PROMPT)['limit']             # still waiting for the reset
+    write_json(path, {**read_json(path), 'limit_until': '2020-01-01T00:00'})
+    assert image.recover_pending(tmp_path, 'A21', PROMPT) is None              # reset passed: draw again
+
+
+def test_failed_pictures_are_not_charged_and_three_in_a_row_make_drawing_rest(tmp_path):
+    assert not comic._charged({'sent': True, 'failed': True}) and comic._charged({'sent': True, 'images': []})
+    raw = tmp_path / 'art/raw'
+    raw.mkdir(parents=True)
+    write_json(raw / '20261205-010000-A1.json', {'images': [{'file': 'x'}]})
+    for i in (2, 3):
+        write_json(raw / f'20261205-01000{i}-A{i}.json', {'failed': True})
+    assert not comic._failing(tmp_path)
+    write_json(raw / '20261205-010004-A4.json', {'failed': True})
+    write_json(raw / '20261205-010005-A5.json', {'sent': True, 'images': []})   # still drawing: not counted
+    assert comic._failing(tmp_path)
