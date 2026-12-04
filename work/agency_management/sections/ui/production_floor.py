@@ -261,7 +261,7 @@ def image(job: object, key: object) -> bytes:
     p = inbox / (key + '.png')
     if not p.is_file():                  # set aside for a redraw: show the previous version until the new one lands
         old = sorted((folder / 'art' / 'replaced').glob(f'{key}-*-{key}.png'))
-        replaced = (folder / 'art' / 'replaced').resolve() if old else None
+        replaced = (folder / 'art' / 'replaced').resolve()
         if old and old[-1].resolve().is_relative_to(replaced):
             inbox, p = replaced, old[-1]
     try:

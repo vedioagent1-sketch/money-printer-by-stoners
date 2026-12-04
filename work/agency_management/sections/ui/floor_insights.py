@@ -68,7 +68,7 @@ def _shots(folder: Path) -> list[dict[str, Any]]:
 
 def _key_at(shots: list[dict[str, Any]], at: object) -> str | None:
     try:
-        t = float(at)
+        t = float(at)  # type: ignore[arg-type]
     except (TypeError, ValueError):
         return None
     hit = next((s for s in shots if float(s.get('start') or 0) <= t < float(s.get('end') or 0)), None)
@@ -176,18 +176,18 @@ def health(folder: Path, studio_dir: Path) -> dict[str, Any]:
         fb = str(row.get('fallback') or '')
         if fb.startswith('claude') and LIMIT.search(fb):
             hosts['claude_limit'] = {'at': row.get('at'), 'note': _txt(fb.split(':', 1)[-1], 120)}
-    out = {'browser': browser}
+    out: dict[str, Any] = {'browser': browser}
     for h in ('claude', 'codex'):
-        row = hosts.get(h)
-        if not row:
+        last = hosts.get(h)
+        if not last:
             out[h] = {'ok': None, 'note': 'not used yet'}
             continue
-        ok = bool(row.get('ok'))
+        ok = bool(last.get('ok'))
         note = 'working' if ok else 'last call failed'
         lim = hosts.get('claude_limit') if h == 'claude' else None
-        if h == 'claude' and not ok and lim and str(lim.get('at')) >= str(row.get('at') or '')[:10]:
+        if h == 'claude' and not ok and lim and str(lim.get('at')) >= str(last.get('at') or '')[:10]:
             note = 'out of its limit - ' + lim['note']
-        out[h] = {'ok': ok, 'note': note, 'at': str(row.get('at') or '')[:16]}
+        out[h] = {'ok': ok, 'note': note, 'at': str(last.get('at') or '')[:16]}
     return out
 
 
@@ -230,7 +230,7 @@ def _kind(line: str) -> str:
     return 'step'
 
 
-def activity(folder: Path, studio_dir: Path, state: dict | None = None, limit: int = 60) -> dict[str, Any]:
+def activity(folder: Path, studio_dir: Path, state: dict[str, Any] | None = None, limit: int = 60) -> dict[str, Any]:
     """The factory's logs for this video as one feed: the running step's own log (live lines), every AI call
     (Claude/Codex, with fallbacks), every picture request to ChatGPT, every self-fix and its log."""
     vid = folder.name
@@ -292,7 +292,7 @@ def activity(folder: Path, studio_dir: Path, state: dict | None = None, limit: i
     return {'stage': live_stage, 'live': live, 'events': events[:limit]}
 
 
-def build(folder: Path, studio_dir: Path, state: dict | None = None) -> dict[str, Any]:
+def build(folder: Path, studio_dir: Path, state: dict[str, Any] | None = None) -> dict[str, Any]:
     out: dict[str, Any] = {}
     for name, fn in (('fixes', lambda: fixes(studio_dir)), ('reviews', lambda: reviews(folder)),
                      ('scores', lambda: scores(folder, studio_dir)),
