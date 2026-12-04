@@ -394,6 +394,16 @@ class Runner:
                         retry_at=at.isoformat(timespec='seconds'), wait_reason=f'try {attempts} failed; next try at {at:%H:%M}')
             self.log(f'x {v.id} {sid} try {attempts} failed: {err.splitlines()[0][:160]}')
             return
+        if self.cfg.on('self_fix') and not res.get('stopped'):
+            from . import selffix
+            if selffix.start(self.cfg, v, stage, err):
+                until = self.now() + dt.timedelta(minutes=selffix.WAIT_MINUTES)
+                v.set_stage(sid, status='waiting', attempts=attempts, error=err[:2000], last_error=err[:2000], history=hist,
+                            retry_at=until.isoformat(timespec='seconds'),
+                            wait_reason='the factory is fixing its own code (Claude/Codex, tested on a copy first)')
+                v.update(lambda s: s.update(status='waiting'))
+                self.log(f'~ {v.id} {sid}: failed; self-fix started: {err.splitlines()[0][:160]}')
+                return
         if self.cfg.on('mechanic') and not cur.get('mechanic') and not res.get('final'):
             from . import mechanic
             note = mechanic.advise(self.cfg, v, stage, err)

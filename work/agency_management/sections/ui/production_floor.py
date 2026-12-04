@@ -167,7 +167,7 @@ def _timeline(folder: Path, limit: int = 40) -> list[dict[str, str]]:
         if not isinstance(rec, dict):
             continue
         by, kind = str(rec.get('by') or ''), str(rec.get('kind') or '')
-        who = _who(by)
+        who = 'factory_check' if kind == 'self_fix_failed' else _who(by)
         if 'what' in rec:
             text = str(rec['what'])
         elif kind == 'retry':

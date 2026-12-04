@@ -77,7 +77,7 @@ def studio(tmp_path):
         raw = {'base': str(tmp_path), 'root': 'out', 'tiktok_root': 'out/TikTok', 'reserve_root': 'out/Reserve',
                'legacy_log': 'out/legacy_log.jsonl', 'pipeline': str(pf), 'step_python': sys.executable,
                'tick_seconds': 1, 'retry_backoff_minutes': 0, 'switches': {'publish': True, 'tiktok': False, 'tiktok_post': True,
-                                                                         'writer': False, 'mechanic': False, **(switches or {})}}
+                                                                         'writer': False, 'mechanic': False, 'self_fix': False, **(switches or {})}}
         raw.update(extra)
         cf = tmp_path / 'studio.json'
         cf.write_text(json.dumps(raw))
