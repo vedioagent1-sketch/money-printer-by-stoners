@@ -381,7 +381,7 @@ def test_a_set_aside_picture_with_no_budget_left_keeps_its_earlier_version(tmp_p
         tmp_path / 'art/replaced/Q2-videoreview2-20261204-162127-Q2.png').read_bytes()
 
 
-def test_every_picture_is_checked_once_and_a_flawed_one_redrawn_once(tmp_path, monkeypatch):
+def test_every_picture_is_checked_and_a_flawed_one_redrawn_and_checked_again(tmp_path, monkeypatch):
     (tmp_path / 'art/inbox').mkdir(parents=True)
     (tmp_path / 'art/raw').mkdir()
     for key in ('sheet', 'Q1', 'Q2'):
@@ -412,16 +412,44 @@ def test_every_picture_is_checked_once_and_a_flawed_one_redrawn_once(tmp_path, m
 
     def draw(ep, key, text, refs, **kw):
         sent.append((key, text))
-        Image.new('RGB', (64, 40), (200, 10, 10)).save(Path(ep) / 'art/inbox' / f'{key}.png')
+        Image.new('RGB', (64, 40), (200, 10 * len(sent), 10)).save(Path(ep) / 'art/inbox' / f'{key}.png')
         return {'images': [{'file': f'inbox/{key}.png'}], 'error': '', 'chat': URL, 'refused': False,
                 'limit': False, 'waiting': False}
     monkeypatch.setattr(image, 'draw', draw)
     assert comic.art(ctx) == '2/2 pictures'
-    assert [k for k, _ in sent] == ['Q2'] and 'blank cover' in sent[0][1]          # one redraw, with the fix note
+    # the redraw is checked again; a flaw that repeats is redrawn once more, never a third time
+    assert [k for k, _ in sent] == ['Q2', 'Q2'] and 'blank cover' in sent[0][1]
     assert list((tmp_path / 'art/replaced').glob('Q2-picturecheck-*'))           # the old one kept, not deleted
-    assert asked == [['Q1', 'Q2']]
+    assert asked == [['Q1', 'Q2'], ['Q2'], ['Q2']]
     asked.clear()
-    assert comic.art(ctx) == '2/2 pictures' and asked == [] and len(sent) == 1   # unchanged pictures: no new check
+    assert comic.art(ctx) == '2/2 pictures' and asked == [] and len(sent) == 2   # unchanged pictures: no new check
+
+
+def test_flagged_pictures_without_budget_hold_the_video_before_the_render(tmp_path, monkeypatch):
+    (tmp_path / 'art/inbox').mkdir(parents=True)
+    (tmp_path / 'art/raw').mkdir()
+    for key in ('sheet', 'Q1', 'Q2'):
+        picture(tmp_path / 'art/inbox' / f'{key}.png')
+        write_json(tmp_path / 'art/raw' / f'20261203-{key}.json', {'sent': True})
+    write_json(tmp_path / 'art_plan.json', {'cast': [{'name': 'VICTOR', 'look': 'wears a blue coat'}],
+                                            'scenes': {'Q1': {'prompt': 'one'}, 'Q2': {'prompt': 'a book'}}})
+    write_json(tmp_path / 'script.json', {'chapters': [{'id': 'c1', 'title': 'Books', 'art': ['Q1', 'Q2'],
+                                                        'text': 'Doom rises. He writes a book.',
+                                                        'cues': {'Q1': 'Doom rises', 'Q2': 'writes a book'}}]})
+    ctx = SimpleNamespace(dir=tmp_path, stage={'id': 'art'},
+                          cfg=SimpleNamespace(studio_dir=tmp_path, on=lambda name: name == 'picture_check'))
+    monkeypatch.setattr(comic, '_budget', lambda _: {'images': 3, 'clips': 3})     # all three already used
+    monkeypatch.setattr(comic, '_tidy_chats', lambda _: None)
+    monkeypatch.setattr(comic, '_sheet_strips', lambda *a: {})
+    monkeypatch.setattr(image, 'recover_pending', lambda *a: None)
+    monkeypatch.setattr(comic, '_ask', lambda prompt, check, **kw: {
+        k: {'ok': k != 'Q2', 'problem': 'text', 'fix': 'Draw the book with a blank cover.'}
+        for k in ('Q1', 'Q2') if f'- {k}:' in prompt})
+    monkeypatch.setattr(image, 'draw', Mock(side_effect=AssertionError('no budget left')))
+    with pytest.raises(comic.Hold, match='picture allowance is used up'):
+        comic.art(ctx)
+    assert (tmp_path / 'art/inbox/Q2.png').is_file()                              # the old version is back
+    assert 'Q2' in (read_json(tmp_path / 'art' / comic.PICTURE_CHECK) or {})['pending']   # redrawn first next time
 
 
 def test_a_flagged_picture_is_still_redrawn_after_the_art_step_stopped(tmp_path, monkeypatch):

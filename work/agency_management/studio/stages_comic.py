@@ -638,7 +638,11 @@ def art(ctx: Ctx, *, opening_budget=None) -> str:
     check_on = callable(getattr(ctx.cfg, 'on', None)) and ctx.cfg.on('picture_check')
     fixes = _check_pictures(ctx, sc, plan, [k for k in keys if k not in opening and (inbox / f'{k}.png').is_file()]
                             ) if check_on else {}
-    if fixes:                        # every picture checked once before the render: all flaws found in one round
+    flagged: dict[str, str] = {}
+    for _round in range(PICTURE_CHECK_TRIES):   # a redrawn picture is checked again (a redraw can repeat the flaw)
+        if not fixes:
+            break
+        flagged.update(fixes)
         _set_aside(ctx.dir, list(fixes), 'picturecheck')
         redraw = read_json(ctx.dir / 'art' / 'redraw.json') or {}
         redraw['keys'] = sorted(set(redraw.get('keys') or []) | set(fixes))
@@ -646,18 +650,28 @@ def art(ctx: Ctx, *, opening_budget=None) -> str:
         write_json(ctx.dir / 'art' / 'redraw.json', redraw)
         _status(ctx, f"picture check: redrawing {', '.join(fixes)}")
         draw_many(list(fixes))
-        done = read_json(ctx.dir / 'art' / PICTURE_CHECK) or {}       # a redrawn picture is not checked again
-        done['pending'] = {}
-        done['checked'] = {**(done.get('checked') or {}), **{k: _sha(inbox / f'{k}.png') for k in fixes
-                                                             if (inbox / f'{k}.png').is_file()}}
+        done = read_json(ctx.dir / 'art' / PICTURE_CHECK) or {}
+        done['pending'] = {k: v for k, v in fixes.items() if not (inbox / f'{k}.png').is_file()}
         write_json(ctx.dir / 'art' / PICTURE_CHECK, done)
+        fixes = _check_pictures(ctx, sc, plan, [k for k in fixes if (inbox / f'{k}.png').is_file()])
+    restored = []
     for k in keys:                   # a picture set aside for a redraw that could not be made keeps its old version
         if not (inbox / f'{k}.png').is_file() and str((receipts['pictures'].get(k) or {}).get('why') or '').startswith(
                 'picture budget used'):
             old = sorted((ctx.dir / 'art' / 'replaced').glob(f'{k}-*-{k}.png'))
             if old:
                 shutil.copy2(old[-1], inbox / f'{k}.png')
+                restored.append(k)
                 _status(ctx, f'{k}: no picture budget left for the redraw - the earlier version is used again')
+    known_bad = [k for k in restored if k in flagged]
+    if known_bad:                    # never render a cut with pictures the check already found wrong: the review fails
+        done = read_json(ctx.dir / 'art' / PICTURE_CHECK) or {}
+        done['pending'] = {**(done.get('pending') or {}), **{k: flagged[k] for k in known_bad}}
+        write_json(ctx.dir / 'art' / PICTURE_CHECK, done)
+        b = _budget(ctx)['images']
+        raise Hold(f"{len(known_bad)} picture(s) the picture check found wrong could not be redrawn - the picture "
+                   f"allowance is used up ({b}): {', '.join(known_bad[:12])}. Give this video more pictures, then "
+                   'retry the art stage (they are redrawn first)')
     missing = [k for k in keys if not (inbox / f'{k}.png').is_file()]
     unsent = [k for k in missing if BROWSER_DOWN.search(str((receipts['pictures'].get(k) or {}).get('why') or ''))
               and not (receipts['pictures'].get(k) or {}).get('chat')]
@@ -1052,6 +1066,7 @@ def _set_aside(folder: Path, keys: list[str], reason: str) -> None:
 
 PICTURE_CHECK = 'picture_check.json'
 PICTURE_CHECK_BATCH = 12
+PICTURE_CHECK_TRIES = 2                      # check rounds per art step; a picture is redrawn at most twice
 
 
 def _sentence_for(sc: dict, key: str) -> str:
@@ -1069,11 +1084,12 @@ def _sentence_for(sc: dict, key: str) -> str:
 def _check_pictures(ctx: Ctx, sc: dict, plan: dict, keys: list[str]) -> dict[str, str]:
     """Every drawn picture is looked at once, right after drawing (the final review only samples ~36 frames, so it
     found flaws a few at a time): drawn-in lettering, a picture that does not show its sentence, or a beat that does
-    not read. Returns {key: redraw note} for pictures to redraw - each key at most once by this check. A picture is
-    checked again only when it changed. An unavailable checker never blocks the art step."""
+    not read. Returns {key: redraw note} for pictures to redraw - each key at most PICTURE_CHECK_TRIES times. A picture
+    is checked again only when it changed. An unavailable checker never blocks the art step."""
     path = ctx.dir / 'art' / PICTURE_CHECK
     state = read_json(path) or {}
     seen, redrawn = state.get('checked') or {}, set(state.get('redrawn') or [])
+    tries: dict[str, int] = {**{k: 1 for k in redrawn}, **(state.get('tries') or {})}
     inbox = ctx.dir / 'art' / 'inbox'
     todo = [k for k in keys if seen.get(k) != _sha(inbox / f'{k}.png')]
     # flagged earlier but not yet redrawn (the art step stopped in between): still to redraw
@@ -1096,7 +1112,10 @@ def _check_pictures(ctx: Ctx, sc: dict, plan: dict, keys: list[str]) -> dict[str
                 'names, titles, dates, numbers, signs, bylines or fake handwriting (blank pages, spines and labels are '
                 'fine; the video adds its own text graphics); (2) MISMATCH - a viewer would not connect the picture with '
                 'its sentence (wrong person, action or object); (3) UNCLEAR - the story beat the sentence names cannot be '
-                'read at a glance. Style, small details and camera angle are fine.\n' + lines + '\nReturn JSON '
+                'read at a glance: the picture must show the specific change or event the sentence states (a power '
+                'draining away, a transformation, an injury, who is reacting), not a neutral pose of the character, '
+                'and the people the sentence names must be recognisable. Judge as strictly as a final reviewer who '
+                'holds the video for misleading imagery. Style, small details and camera angle are fine.\n' + lines + '\nReturn JSON '
                 '{"<key>": {"ok": true|false, "problem": "text|mismatch|unclear or empty", "fix": "for ok=false: one '
                 'sentence telling the illustrator what to draw instead, keeping the same story beat and no lettering"}}.',
                 problems, model=ai_model(), effort='low', tools=('Read',), tools_required=True, timeout=15 * 60)
@@ -1106,10 +1125,11 @@ def _check_pictures(ctx: Ctx, sc: dict, plan: dict, keys: list[str]) -> dict[str
         for k in batch:
             res = answer[k]
             seen[k] = _sha(inbox / f'{k}.png')
-            if not res['ok'] and k not in redrawn and str(res.get('fix') or '').strip():
+            if not res['ok'] and tries.get(k, 0) < PICTURE_CHECK_TRIES and str(res.get('fix') or '').strip():
                 fixes[k] = f"{res.get('problem') or 'problem'}: {str(res['fix']).strip()[:400]}"
                 redrawn.add(k)
-        write_json(path, {'checked': seen, 'redrawn': sorted(redrawn), 'pending': fixes,
+                tries[k] = tries.get(k, 0) + 1
+        write_json(path, {'checked': seen, 'redrawn': sorted(redrawn), 'tries': tries, 'pending': fixes,
                           'last': {**(state.get('last') or {}), **{k: answer[k] for k in batch}}, 'at': now_iso()})
         state = read_json(path) or {}
     return fixes
