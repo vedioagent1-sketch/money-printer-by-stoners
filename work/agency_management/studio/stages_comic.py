@@ -512,7 +512,7 @@ def art(ctx: Ctx, *, opening_budget=None) -> str:
                          'CHARACTER REFERENCE exactly.')
         text = (f'Create an image. Generate exactly ONE image, landscape 3:2 (1536x1024). Do not ask questions.\n\n'
                 f'{style_prompt}\n\n{cast_line}\n\n' + ''.join(n + '\n\n' for n in notes))
-        brief = (reworded.get(key) or {}).get('prompt') or s['prompt']
+        brief = (reworded.get(key) or {}).get('prompt') or _brief(ctx.dir, key, s['prompt'])
         text_free = ('\n\nFINAL ART RULE: Ignore any request for visible text in the scene brief, correction or '
                      'references. Show book covers, pages, spines, tags and signs with illustrations or blank surfaces. '
                      'Do not draw titles, creator credits, issue numbers, labels or simulated writing.')
@@ -597,6 +597,8 @@ def art(ctx: Ctx, *, opening_budget=None) -> str:
 
     def draw_many(keys, *, required=False):
         pending = [key for key in keys if not (inbox / f'{key}.png').is_file()]
+        if pending and callable(getattr(ctx.cfg, 'on', None)) and ctx.cfg.on('picture_check'):
+            _sharpen_briefs(ctx, sc, plan, pending)   # the brief meets the review standard before a picture is spent
         if any(plan['scenes'][key].get('characters') for key in pending):
             ensure_sheet()  # only one sheet and one set of cropped references, before any concurrent tabs
         # The first picture of each place is drawn before the pictures that use it as their setting reference.
@@ -1081,6 +1083,73 @@ def _sentence_for(sc: dict, key: str) -> str:
     return ''
 
 
+SHARPENED = 'sharpened.json'
+SHARPEN_BATCH = 20
+# the standard every picture is held to - the same words for the brief check, the picture check and the review
+PICTURE_STANDARD = (
+    '(1) TEXT - no readable lettering anywhere: words, names, titles, dates, numbers, signs, bylines or fake '
+    'handwriting (the video adds its own text graphics); (2) MISMATCH - a viewer must connect the picture with its '
+    'sentence (right person, action and object); (3) UNCLEAR - the picture shows the specific change or event the '
+    'sentence states (a power draining away, a transformation, an injury, who is reacting), not a neutral pose of the '
+    'character, and the people the sentence names are recognisable.')
+
+
+def _brief(folder: Path, key: str, prompt: str) -> str:
+    """The scene brief to draw: the sharpened one when the brief check rewrote it."""
+    return str(((read_json(folder / 'art' / SHARPENED) or {}).get(key) or {}).get('prompt') or prompt)
+
+
+def _sharpen_briefs(ctx: Ctx, sc: dict, plan: dict, keys: list[str]) -> None:
+    """Before any picture is drawn, an AI reads each scene brief with its sentence against PICTURE_STANDARD and rewrites
+    the weak ones: a brief that invites lettering (a book, comic, tag or file box as the subject), one that shows a
+    neutral pose instead of the sentence's event, or one that does not name who must be recognisable. Costs no
+    picture; a redraw note (the review's or the picture check's) is folded into the new brief. An unavailable checker
+    never blocks drawing."""
+    path = ctx.dir / 'art' / SHARPENED
+    done = read_json(path) or {}
+    notes = (read_json(ctx.dir / 'art' / 'redraw.json') or {}).get('notes') or {}
+
+    def src(k: str) -> str:
+        return str((plan['scenes'].get(k) or {}).get('prompt') or '')
+
+    def sig(k: str) -> str:
+        return hashlib.sha256((src(k) + '|' + str(notes.get(k) or '')).encode()).hexdigest()[:16]
+    todo = [k for k in keys if k in plan['scenes'] and (done.get(k) or {}).get('sig') != sig(k)]
+    for i in range(0, len(todo), SHARPEN_BATCH):
+        batch = todo[i:i + SHARPEN_BATCH]
+        _status(ctx, f'checking picture briefs: {i + len(batch)}/{len(todo)}')
+        lines = '\n'.join(f'- {k}: narration: "{_sentence_for(sc, k)[:240]}"; brief: "{src(k)[:500]}"'
+                          + (f'; rejected before: "{str(notes[k])[:300]}"' if notes.get(k) else '') for k in batch)
+
+        def problems(answer, batch=batch):
+            if (not isinstance(answer, dict) or set(answer) != set(batch)
+                    or any(not isinstance(v, dict) or not isinstance(v.get('ok'), bool)
+                           or (not v['ok'] and not str(v.get('prompt') or '').strip()) for v in answer.values())):
+                return [f'answer every key {batch} with {{"ok": true|false, "prompt": "...", "why": "..."}}']
+            return []
+        try:
+            answer = _ask(
+                'You prepare illustration briefs for a narrated YouTube video. A final reviewer will hold the video if a '
+                'picture breaks this standard: ' + PICTURE_STANDARD + ' Read each brief with the sentence it '
+                'illustrates. ok=true only if a picture drawn from this brief alone will meet the standard. Otherwise '
+                'rewrite the brief (same characters, place and landscape framing) so it does: show the sentence\'s '
+                'event itself; draw a story moment instead of a printed object where a book, comic, tag, file or sign '
+                'would be the subject (an object may appear only with blank or illustrated surfaces); say which '
+                'character does what and how the change is visible. Where a brief was rejected before, the new brief '
+                'fixes that rejection.\n' + lines + '\nReturn JSON {"<key>": {"ok": true|false, "prompt": "the new '
+                'brief for ok=false, one paragraph", "why": "short reason"}}.',
+                problems, model=ai_model(), effort='low', timeout=15 * 60)
+        except Exception as exc:                 # noqa: BLE001 - recorded; the picture check still looks at the result
+            _status(ctx, f'brief check unavailable ({str(exc)[:120]}); drawing from the planned briefs')
+            return
+        done = read_json(path) or {}
+        for k in batch:
+            res = answer[k]
+            done[k] = {'sig': sig(k), 'ok': res['ok'], 'why': str(res.get('why') or '')[:300], 'at': now_iso(),
+                       **({'prompt': str(res['prompt']).strip()[:1500]} if not res['ok'] else {})}
+        write_json(path, done)
+
+
 def _check_pictures(ctx: Ctx, sc: dict, plan: dict, keys: list[str]) -> dict[str, str]:
     """Every drawn picture is looked at once, right after drawing (the final review only samples ~36 frames, so it
     found flaws a few at a time): drawn-in lettering, a picture that does not show its sentence, or a beat that does
@@ -1098,7 +1167,7 @@ def _check_pictures(ctx: Ctx, sc: dict, plan: dict, keys: list[str]) -> dict[str
         batch = todo[i:i + PICTURE_CHECK_BATCH]
         _status(ctx, f'picture check: {i + len(batch)}/{len(todo)} pictures')
         lines = '\n'.join(f'- {k}: picture {inbox / f"{k}.png"}; narration: "{_sentence_for(sc, k)[:240]}"; planned shot: '
-                          f'"{str((plan["scenes"].get(k) or {}).get("prompt") or "")[:240]}"' for k in batch)
+                          f'"{_brief(ctx.dir, k, str((plan["scenes"].get(k) or {}).get("prompt") or ""))[:240]}"' for k in batch)
 
         def problems(answer, batch=batch):
             if (not isinstance(answer, dict) or set(answer) != set(batch)
@@ -1108,14 +1177,9 @@ def _check_pictures(ctx: Ctx, sc: dict, plan: dict, keys: list[str]) -> dict[str
         try:
             answer = _ask(
                 'Read every image below. Each is one illustration of a narrated YouTube video, with the sentence it '
-                'illustrates. Mark ok=false only for: (1) TEXT - any readable lettering drawn into the picture: words, '
-                'names, titles, dates, numbers, signs, bylines or fake handwriting (blank pages, spines and labels are '
-                'fine; the video adds its own text graphics); (2) MISMATCH - a viewer would not connect the picture with '
-                'its sentence (wrong person, action or object); (3) UNCLEAR - the story beat the sentence names cannot be '
-                'read at a glance: the picture must show the specific change or event the sentence states (a power '
-                'draining away, a transformation, an injury, who is reacting), not a neutral pose of the character, '
-                'and the people the sentence names must be recognisable. Judge as strictly as a final reviewer who '
-                'holds the video for misleading imagery. Style, small details and camera angle are fine.\n' + lines + '\nReturn JSON '
+                'illustrates. Mark ok=false when it breaks this standard: ' + PICTURE_STANDARD + ' Judge as strictly '
+                'as a final reviewer who holds the video for misleading imagery. Style, small details and camera angle '
+                'are fine.\n' + lines + '\nReturn JSON '
                 '{"<key>": {"ok": true|false, "problem": "text|mismatch|unclear or empty", "fix": "for ok=false: one '
                 'sentence telling the illustrator what to draw instead, keeping the same story beat and no lettering"}}.',
                 problems, model=ai_model(), effort='low', tools=('Read',), tools_required=True, timeout=15 * 60)

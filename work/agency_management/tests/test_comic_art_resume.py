@@ -400,8 +400,16 @@ def test_every_picture_is_checked_and_a_flawed_one_redrawn_and_checked_again(tmp
     monkeypatch.setattr(image, 'recover_pending', lambda *a: None)
     asked = []
 
+    briefs = []
+
     def ask(prompt, check, **kw):
         keys = [k for k in ('Q1', 'Q2') if f'- {k}:' in prompt]
+        if 'brief: "' in prompt:                   # the brief check before drawing: Q2's brief is rewritten
+            briefs.append(keys)
+            answer = {k: {'ok': False, 'prompt': 'Victor writing at a desk, the page blank.', 'why': 'book as subject'}
+                      for k in keys}
+            assert check(answer) == []
+            return answer
         asked.append(keys)
         assert 'narration: "He writes a book."' in prompt or 'Q2' not in keys
         answer = {k: {'ok': k != 'Q2', 'problem': 'text', 'fix': 'Draw the book with a blank cover.'} for k in keys}
@@ -419,6 +427,8 @@ def test_every_picture_is_checked_and_a_flawed_one_redrawn_and_checked_again(tmp
     assert comic.art(ctx) == '2/2 pictures'
     # the redraw is checked again; a flaw that repeats is redrawn once more, never a third time
     assert [k for k, _ in sent] == ['Q2', 'Q2'] and 'blank cover' in sent[0][1]
+    assert briefs == [['Q2']] and 'Victor writing at a desk' in sent[0][1]   # drawn from the checked brief, kept
+    assert 'Victor writing at a desk' in sent[1][1]
     assert list((tmp_path / 'art/replaced').glob('Q2-picturecheck-*'))           # the old one kept, not deleted
     assert asked == [['Q1', 'Q2'], ['Q2'], ['Q2']]
     asked.clear()
@@ -443,7 +453,7 @@ def test_flagged_pictures_without_budget_hold_the_video_before_the_render(tmp_pa
     monkeypatch.setattr(comic, '_sheet_strips', lambda *a: {})
     monkeypatch.setattr(image, 'recover_pending', lambda *a: None)
     monkeypatch.setattr(comic, '_ask', lambda prompt, check, **kw: {
-        k: {'ok': k != 'Q2', 'problem': 'text', 'fix': 'Draw the book with a blank cover.'}
+        k: {'ok': k != 'Q2', 'problem': 'text', 'fix': 'Draw the book with a blank cover.', 'prompt': 'new brief'}
         for k in ('Q1', 'Q2') if f'- {k}:' in prompt})
     monkeypatch.setattr(image, 'draw', Mock(side_effect=AssertionError('no budget left')))
     with pytest.raises(comic.Hold, match='picture allowance is used up'):
