@@ -388,6 +388,9 @@ def art(ctx: Ctx, *, opening_budget=None) -> str:
     style_prompt = (STYLE if styles else
                     STYLE_FROM_TEXT + ' Create the visual style from this written description.')
     receipts = read_json(ctx.dir / 'art_receipts.json') or {'pictures': {}}
+    bulk = False                           # after the opening: a refused or unfinished picture is reworded, not held
+    reworded_path = ctx.dir / 'art' / 'reworded.json'
+    reworded = read_json(reworded_path) or {}
 
     charged = sum(1 for f in (ctx.dir / 'art' / 'raw').glob('*.json')
                   if (read_json(f) or {}).get('sent', True) is not False)
@@ -423,7 +426,7 @@ def art(ctx: Ctx, *, opening_budget=None) -> str:
             write_json(ctx.dir / 'art_receipts.json', receipts)
         if rec.get('waiting'):
             raise Wait(f'Waiting for original picture {key}: {rec["error"] or "no finished image yet"}')
-        if comic_pilot.enabled(sc) and (rec.get('refused') or rec.get('recovery_checks')) and not rec['images']:
+        if comic_pilot.enabled(sc) and not bulk and (rec.get('refused') or rec.get('recovery_checks')) and not rec['images']:
             raise Hold(f'Opening picture {key}: {rec["error"]}')
         if rec.get('limit'):
             raise LimitError('chatgpt', 'ChatGPT picture limit reached',
@@ -500,8 +503,26 @@ def art(ctx: Ctx, *, opening_budget=None) -> str:
             notes.append(f'CORRECTION: the previous attempt drew the cast wrongly ({corrections[key]}). Match the '
                          'CHARACTER REFERENCE exactly.')
         text = (f'Create an image. Generate exactly ONE image, landscape 3:2 (1536x1024). Do not ask questions.\n\n'
-                f'{style_prompt}\n\n{cast_line}\n\n' + ''.join(n + '\n\n' for n in notes) + _landscape(s['prompt']))
-        return one(key, text, styles + ([ref] if ref else []) + extra)
+                f'{style_prompt}\n\n{cast_line}\n\n' + ''.join(n + '\n\n' for n in notes))
+        brief = (reworded.get(key) or {}).get('prompt') or s['prompt']
+        if one(key, text + _landscape(brief), styles + ([ref] if ref else []) + extra):
+            return True
+        failed = receipts['pictures'].get(key) or {}
+        if not bulk or key in reworded or not (failed.get('refused') or failed.get('chat')):
+            return False
+        # A sent picture ChatGPT refused or never finished: the factory rewords it once and draws that (a new
+        # request, never a resend of the uncertain one); if the reworded picture fails too, it is skipped.
+        picture_progress(f'{key}: rewording the picture after ChatGPT gave no image ({failed.get("why", "")[:80]})')
+        try:
+            new = _reword(s['prompt'], failed.get('why') or '')
+        except Exception as exc:             # noqa: BLE001 - a picture is skipped, never the whole video
+            _status(ctx, f'{key}: rewording unavailable ({str(exc)[:120]}); picture skipped')
+            return False
+        with receipt_lock:
+            reworded[key] = {'prompt': new, 'was': s['prompt'], 'why': str(failed.get('why') or '')[:200],
+                             'at': now_iso()}
+            write_json(reworded_path, reworded)
+        return one(key, text + _landscape(new), styles + ([ref] if ref else []) + extra)
 
     likeness_path = ctx.dir / 'art' / 'likeness.json'
 
@@ -599,6 +620,7 @@ def art(ctx: Ctx, *, opening_budget=None) -> str:
             raise Hold('No verified opening preview was produced')
         return comic_pilot.VIDEO
     ensure_sheet()
+    bulk = True
     keys = list(dict.fromkeys(k for c in sc['chapters'] for k in c['art']))
     draw_many(keys)
     missing = [k for k in keys if not (inbox / f'{k}.png').is_file()]
@@ -1043,6 +1065,29 @@ def _name_places(plan: dict, order: list[str]) -> dict[str, str]:
                   'map, document or close-up object get their own id. Return JSON {"<key>": "<location id>"}.',
                   problems, model=ai.SONNET, effort='low', timeout=10 * 60)
     return {k: answer[k].strip().lower() for k in order}
+
+
+def _reword(prompt: str, why: str) -> str:
+    """AI: the same picture brief, described without anything that makes ChatGPT refuse (owner rule: the factory
+    fixes a refused picture by itself)."""
+    from studio.pro import ai
+
+    def problems(answer):
+        new = answer.get('prompt') if isinstance(answer, dict) else None
+        if not isinstance(new, str) or not 20 <= len(new.strip()) <= 600:
+            return ['return {"prompt": "..."} with the reworded brief (20-600 characters)']
+        if new.strip() == prompt.strip():
+            return ['the reworded brief must differ from the original']
+        return []
+
+    answer = _ask('ChatGPT gave no image for this picture brief of an illustrated video'
+                  + (f' (it said: {why[:200]})' if why else '') + f':\n{prompt}\n'
+                  'Rewrite the brief so it shows the same story moment, but with no names of existing comic, film or '
+                  'game characters, teams, titles, brands or logos other than the video\'s own lead character, and no '
+                  'feature that copies a famous costume. Describe people by look and role instead (for example "an '
+                  'armoured rival"). Keep the camera, place and props. Return JSON {"prompt": "..."}.',
+                  problems, model=ai.SONNET, effort='low', timeout=10 * 60)
+    return answer['prompt'].strip()
 
 
 def _repair_opening(ctx: Ctx) -> bool:

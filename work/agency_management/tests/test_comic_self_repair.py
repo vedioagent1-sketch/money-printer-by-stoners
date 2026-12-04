@@ -13,6 +13,7 @@ from tests.test_comic_pilot import mock_work
 from tests.test_stages_comic import cfg, ctx_for  # noqa: F401  (fixture)
 
 NAME_PLACES = C._name_places        # conftest replaces it in every test; the location tests use the real one
+REWORD = C._reword
 
 
 def test_vertical_shot_wording_becomes_landscape():
@@ -366,3 +367,54 @@ def test_review_remembers_earlier_fixes_and_holds_only_for_serious_problems(tmp_
     assert 'never ask for the opposite of an earlier fix' in seen['prompt']
     assert 'HOLD only for a serious problem' in seen['prompt'] and '"notes"' in seen['prompt']
     assert read_json(tmp_path / 'reports/opening_creative_review.json')['notes'] == ['the map could show more roads']
+
+
+def refusing_draw(calls, banned):
+    def draw(ep, key, text, refs, **kw):
+        calls.append((key, text))
+        if banned in text:
+            return {'images': [], 'error': 'ChatGPT declined the image for similarity to third-party content; '
+                    'no duplicate was sent', 'chat': 'https://chatgpt.com/c/x', 'refused': True, 'limit': False}
+        Image.new('RGB', (80, 60), (9, 9, 9)).save(ep / 'art' / 'inbox' / f'{key}.png')
+        return {'images': [{'file': f'inbox/{key}.png'}], 'error': '', 'chat': 'https://chatgpt.com/c/y',
+                'refused': False, 'limit': False}
+    return draw
+
+
+def test_a_refused_bulk_picture_is_reworded_once_and_drawn_by_the_factory(cfg, tmp_path, monkeypatch):  # noqa: F811
+    import chatgpt_image as cg
+    scenes = {'A1': {'prompt': 'A street.', 'characters': []},
+              'A2': {'prompt': 'Index tabs for Doom and Iron Man on a binder.', 'characters': []}}
+    ctx, folder, _ = art_ctx(cfg, tmp_path, monkeypatch, scenes, ['A1', 'A2'])
+    calls, asked = [], []
+    monkeypatch.setattr(cg, 'draw', refusing_draw(calls, 'Iron Man'))
+
+    def ask(prompt, check, **kw):
+        asked.append(prompt)
+        assert check({'prompt': 'Index tabs for Doom and Iron Man on a binder.'})      # must differ
+        answer = {'prompt': 'Index tabs for Doom and an armoured rival on a binder.'}
+        assert check(answer) == []
+        return answer
+    monkeypatch.setattr(C, '_ask', ask)
+    monkeypatch.setattr(C, '_reword', REWORD)
+    assert C.art(ctx).startswith('2/2 pictures')
+    a2 = [text for k, text in calls if k == 'A2']                    # pictures are drawn in parallel: any order
+    assert len(a2) == 2 and 'Iron Man' in a2[0] and 'armoured rival' in a2[1]
+    assert 'similarity' in asked[0]
+    saved = read_json(folder / 'art/reworded.json')['A2']
+    assert saved['was'].endswith('Iron Man on a binder.') and 'armoured rival' in saved['prompt']
+
+
+def test_a_picture_refused_again_after_rewording_is_skipped_not_held(cfg, tmp_path, monkeypatch):  # noqa: F811
+    import chatgpt_image as cg
+    scenes = {'A1': {'prompt': 'A street.', 'characters': []},
+              'A2': {'prompt': 'Iron Man tabs.', 'characters': []}}
+    ctx, folder, _ = art_ctx(cfg, tmp_path, monkeypatch, scenes, ['A1', 'A2'])
+    calls = []
+    monkeypatch.setattr(cg, 'draw', refusing_draw(calls, 'Iron Man'))
+    rewords = []
+    monkeypatch.setattr(C, '_reword', lambda prompt, why: rewords.append(prompt) or 'Iron Man tabs, but plain.')
+    assert C.art(ctx) == '1/2 pictures; missing A2'
+    assert sorted(k for k, _ in calls if k != 'sheet') == ['A1', 'A2', 'A2'] and len(rewords) == 1
+    C.art(ctx)                                                       # a retry keeps the reworded brief, never rewords again
+    assert len(rewords) == 1 and calls[-1] == ('A2', calls[-2][1])
