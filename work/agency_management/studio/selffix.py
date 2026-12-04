@@ -14,7 +14,8 @@ When a stage fails for good, the runner starts this fixer instead of only stoppi
    fixed for every later video too.
 
 Guard rails: only Python files of the stage code may change (never the engine core, publishing, accounts, limits,
-security, the dashboard or settings); nothing is deleted; at most one fix per error per video and DAILY_CAP a day;
+security, the dashboard, settings or the review's scoring); a creative-review hold or a used-up picture allowance is
+never "fixed" by code (technical holds still are); nothing is deleted; at most one fix per error per video and DAILY_CAP a day;
 one fixer at a time. A fixer that never reports back frees its stage after WAIT_MINUTES (it tries again normally).
 """
 from __future__ import annotations
@@ -45,7 +46,9 @@ PROTECTED = ('agency_management/studio/runner.py', 'agency_management/studio/run
              'agency_management/studio/state.py', 'agency_management/studio/release.py',
              'agency_management/studio/platforms.py', 'agency_management/studio/preflight.py',
              'agency_management/studio/limits.py', 'agency_management/sections/ui/',
-             'agency_management/sections/engine/', 'agency_management/tests/conftest.py')
+             'agency_management/sections/engine/', 'agency_management/tests/conftest.py',
+             # the quality bar itself: the review's scoring and the profiles' pass marks
+             'agency_management/sections/review/', 'agency_management/sections/setup/profile.py')
 PROTECTED_WORDS = ('upload', 'publish', 'tiktok', 'credential', 'secret', 'token', 'security', 'account')
 SKIP_DIRS = {'.venv', 'venv', '__pycache__', '.git', 'node_modules', '.pytest_cache'}
 
@@ -114,11 +117,17 @@ def unavailable(answer: str) -> bool:
     return len(answer) < 600 and bool(UNAVAILABLE.search(answer))
 
 
+# holds that are judgements, not bugs: the creative review's verdict and the owner's picture allowance
+OWNER_HOLD = re.compile(r'^HELD: creative review|picture allowance is used up', re.I)
+
+
 def start(cfg, video, stage, error: str) -> bool:
     """Start a fixer for this failed stage when allowed. True: the stage waits for it."""
     sid = stage['id']
     if os.environ.get('FACTORY_SELFFIX') or sid in NO_FIX_STAGES or _agent_cmd() is None:   # never inside a fixer's tests
         return False
+    if OWNER_HOLD.search(str(error)):      # the quality bar or the owner's allowance working, not broken code: never
+        return False                        # "fixed" by changing code (the review repair and the owner handle it)
     home = _home(cfg.studio_dir)
     lock = home / 'running.json'
     try:

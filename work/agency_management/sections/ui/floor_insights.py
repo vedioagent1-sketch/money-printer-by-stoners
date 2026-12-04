@@ -140,8 +140,11 @@ def picture_check(folder: Path) -> dict[str, Any]:
     items = {k: {'ok': bool(_d(v).get('ok')), 'problem': _txt(_d(v).get('problem'), 20),
                  'fix': _txt(_d(v).get('fix'), 200)} for k, v in last.items()
              if isinstance(k, str) and re.fullmatch(r'[A-Za-z][A-Za-z0-9_-]{0,31}', k)}
+    briefs = _d(jload(folder / 'art' / 'sharpened.json'))
     return {'checked': len(_d(st.get('checked'))), 'items': items,
             'redrawn': [k for k in _l(st.get('redrawn')) if isinstance(k, str)][:200],
+            'unfixed': [k for k in _l(st.get('unfixed')) if isinstance(k, str)][:200],
+            'briefs': {'checked': len(briefs), 'rewritten': sum(1 for v in briefs.values() if not _d(v).get('ok', True))},
             'at': str(st.get('at') or '')[:19]}
 
 
@@ -273,6 +276,12 @@ def activity(folder: Path, studio_dir: Path, state: dict[str, Any] | None = None
             text, kind = f'picture {key} not sent: ' + _txt(r.get('error'), 120), 'problem'
         elif r.get('refused'):
             text, kind = f'ChatGPT refused picture {key}', 'problem'
+        elif r.get('limit'):
+            until = str(r.get('limit_until') or '')[11:16]
+            text, kind = (f'ChatGPT daily picture limit on {key} - drawing waits' + (f' until {until}' if until else '')
+                          + ' (not charged)'), 'wait'
+        elif r.get('failed'):
+            text, kind = f'ChatGPT failed to draw {key} - it is drawn again (not charged)', 'problem'
         else:
             text, kind = f'picture {key} requested: ' + (_txt(r.get('error'), 80) or 'waiting'), 'picture'
         events.append({'at': at, 'kind': kind, 'text': text, 'key': key})
@@ -286,10 +295,21 @@ def activity(folder: Path, studio_dir: Path, state: dict[str, Any] | None = None
             by = _txt(row.get('by'), 40)
             events.append({'at': at, 'kind': 'fix' if 'factory' in by or row.get('kind') == 'fix' else 'step',
                            'text': f"{by}: " + _txt(row.get('detail') or row.get('what'), 200)})
+    for row in _tail(studio_dir / 'engine_events.jsonl', 2000):      # the engine's own decisions for this video
+        if row.get('video') == vid and row.get('at'):
+            line = re.sub(r'^\S+ \S+ ', '', str(row.get('text') or ''))
+            low = line.lower()
+            kind = ('wait' if re.search(r'waits|usage limit|paused|no internet', low) else
+                    'fix' if re.search(r'self-repair|self-fix', low) else
+                    'problem' if re.search(r'failed', low) else 'step')
+            events.append({'at': str(row['at'])[:19], 'kind': kind, 'text': 'Engine: ' + _txt(line, 220)})
     for e in events:
         e.pop('_stage', None)
     events.sort(key=lambda e: e['at'], reverse=True)
-    return {'stage': live_stage, 'live': live, 'events': events[:limit]}
+    waiting = next(({'stage': sid, 'reason': _txt(_d(stages.get(sid)).get('wait_reason'), 220),
+                     'until': str(_d(stages.get(sid)).get('retry_at') or '')[:16]}
+                    for sid in STAGES if _d(stages.get(sid)).get('status') == 'waiting'), None)
+    return {'stage': live_stage, 'live': live, 'events': events[:limit], 'waiting': waiting}
 
 
 def build(folder: Path, studio_dir: Path, state: dict[str, Any] | None = None) -> dict[str, Any]:

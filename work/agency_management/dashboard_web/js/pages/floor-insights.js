@@ -77,17 +77,22 @@ function pictureCheck(pc, ref) {
   const items = Object.entries(pc?.items || {}).filter(([k]) => keyOk.test(k));
   const redrawn = new Set(pc?.redrawn || []);
   const flagged = items.filter(([, v]) => !v.ok);
+  const unfixed = new Set(pc?.unfixed || []);
+  const briefs = pc?.briefs?.checked ? ` · instructions: ${pc.briefs.rewritten} of ${pc.briefs.checked} rewritten before drawing` : '';
   el('pcSummary').textContent = pc && pc.checked ? `${pc.checked} pictures checked · ${flagged.length} flagged · ${redrawn.size} redrawn` +
+    (unfixed.size ? ` · ${unfixed.size} still wrong after 2 redraws` : '') + briefs +
     (pc.at ? ' · ' + when(pc.at) : '') : 'Not run for this video yet - it runs right after the pictures are drawn.';
   if (!items.length) { grid.replaceChildren(); return; }
   items.sort(([a, x], [b, y]) => (x.ok - y.ok) || a.localeCompare(b, undefined, {numeric: true}));
   grid.replaceChildren(...items.slice(0, 160).map(([k, v]) => {
     const kind = v.ok ? 'ok' : (['text', 'mismatch', 'unclear'].includes(v.problem) ? v.problem : 'unclear');
-    const card = make('figure', 'pc ' + kind + (redrawn.has(k) ? ' redrawn' : '') + (seenPc.has(k + kind) ? '' : ' new'));
+    const card = make('figure', 'pc ' + kind + (redrawn.has(k) ? ' redrawn' : '') + (unfixed.has(k) ? ' unfixed' : '') +
+      (seenPc.has(k + kind) ? '' : ' new'));
     seenPc.add(k + kind);
     const img = thumb(ref, k); if (img) card.append(img);
     const word = {text: 'writing', mismatch: 'wrong scene', unclear: 'unclear'}[kind];
-    card.append(make('figcaption', null, k + (v.ok ? '' : ' · ' + word + (redrawn.has(k) ? ' → redraw' : ''))));
+    card.append(make('figcaption', null, k + (v.ok ? '' : ' · ' + word +
+      (unfixed.has(k) ? ' · still wrong' : redrawn.has(k) ? ' → redraw' : ''))));
     if (!v.ok && v.fix) card.title = v.fix;
     return card;
   }));
@@ -129,15 +134,20 @@ function names(list) {
 
 const STAGE = {research: 'Research', script: 'Script', art: 'Artwork', animate: 'Animation', voice: 'Narration',
   render: 'Render', review: 'Quality review', shorts: 'Shorts', package: 'Package', upload: 'Publishing'};
-const ICON = {picture: '🖼', check: '🔍', ai: '🤖', render: '🎬', review: '⭐', fix: '🛠', problem: '⚠', step: '•'};
+const ICON = {picture: '🖼', check: '🔍', ai: '🤖', render: '🎬', review: '⭐', fix: '🛠', problem: '⚠', wait: '⏸', step: '•'};
 const seenFeed = new Set(), seenLive = new Set();
 let firstFeed = true;
 
 function activity(a) {
   a = a || {};
   const stage = STAGE[a.stage] || '';
-  el('acStage').textContent = stage ? stage + ' - working now' : 'Nothing running';
+  const w = a.waiting && typeof a.waiting === 'object' ? a.waiting : null;
+  const wStage = w ? (STAGE[w.stage] || 'A step') : '';
+  el('acStage').textContent = stage ? stage + ' - working now'
+    : w ? `${wStage} - paused: ${txt(w.reason || 'waiting', 180)}` + (w.until ? ` · continues ${when(w.until)}` : '')
+    : 'Nothing running';
   el('acStage').parentElement.classList.toggle('on', !!stage);
+  el('acStage').parentElement.classList.toggle('wait', !stage && !!w);
   const live = el('acLive');
   const lines = (Array.isArray(a.live) ? a.live : []).filter(x => x && x.text);
   live.replaceChildren(...lines.map((x, i) => {

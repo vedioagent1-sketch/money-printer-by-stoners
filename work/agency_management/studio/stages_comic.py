@@ -96,11 +96,17 @@ EXTRA_PICTURES = 'extra_pictures.json'
 
 FAILED_IN_A_ROW = 3
 FAILED_REST_MINUTES = 30
+FAILED_PER_PICTURE = 3          # one picture ChatGPT failed this often is not asked for again in this art step
 
 
 def _charged(rec: dict) -> bool:
     """A request uses the picture allowance unless nothing was sent or ChatGPT made no picture (limit, failure)."""
     return rec.get('sent', True) is not False and not rec.get('limit') and not rec.get('failed')
+
+
+def _failures(folder: Path, key: str) -> int:
+    """How often ChatGPT answered "image generation failed" for this picture."""
+    return sum(1 for f in (folder / 'art' / 'raw').glob(f'*-{key}.json') if (read_json(f) or {}).get('failed'))
 
 
 def _failing(folder: Path) -> bool:
@@ -708,10 +714,15 @@ def art(ctx: Ctx, *, opening_budget=None) -> str:
         raise Hold(f"{len(known_bad)} picture(s) the picture check found wrong could not be redrawn - the picture "
                    f"allowance is used up ({b}): {', '.join(known_bad[:12])}. Give this video more pictures, then "
                    'retry the art stage (they are redrawn first)')
+    unfixed = (read_json(ctx.dir / 'art' / PICTURE_CHECK) or {}).get('unfixed') or []
+    if unfixed:                      # said plainly in the log and on the dashboard: the review will likely name them
+        _status(ctx, f"picture check: {len(unfixed)} picture(s) still wrong after {PICTURE_CHECK_TRIES} redraws: "
+                     f"{', '.join(unfixed[:12])}")
     missing = [k for k in keys if not (inbox / f'{k}.png').is_file()]
     unsent = [k for k in missing if BROWSER_DOWN.search(str((receipts['pictures'].get(k) or {}).get('why') or ''))
               and not (receipts['pictures'].get(k) or {}).get('chat')]
-    failed = [k for k in missing if (receipts['pictures'].get(k) or {}).get('failed')]
+    failed = [k for k in missing if (receipts['pictures'].get(k) or {}).get('failed')
+              and _failures(ctx.dir, k) < FAILED_PER_PICTURE]
     if failed:                       # ChatGPT gave up on these (no picture made, not charged): draw them again
         raise Wait(f"ChatGPT failed to draw {len(failed)} picture(s) ({', '.join(failed[:8])}) - drawing them again")
     if unsent:                       # never sent (the browser could not be reached): try again later, never carry on
@@ -1141,7 +1152,7 @@ def _sharpen_briefs(ctx: Ctx, sc: dict, plan: dict, keys: list[str]) -> None:
     the weak ones: a brief that invites lettering (a book, comic, tag or file box as the subject), one that shows a
     neutral pose instead of the sentence's event, or one that does not name who must be recognisable. Costs no
     picture; a redraw note (the review's or the picture check's) is folded into the new brief. An unavailable checker
-    never blocks drawing."""
+    pauses the art step (no picture is drawn from an unchecked brief)."""
     path = ctx.dir / 'art' / SHARPENED
     done = read_json(path) or {}
     notes = (read_json(ctx.dir / 'art' / 'redraw.json') or {}).get('notes') or {}
@@ -1197,6 +1208,7 @@ def _check_pictures(ctx: Ctx, sc: dict, plan: dict, keys: list[str]) -> dict[str
     state = read_json(path) or {}
     seen, redrawn = state.get('checked') or {}, set(state.get('redrawn') or [])
     tries: dict[str, int] = {**{k: 1 for k in redrawn}, **(state.get('tries') or {})}
+    unfixed = set(state.get('unfixed') or [])
     inbox = ctx.dir / 'art' / 'inbox'
     todo = [k for k in keys if seen.get(k) != _sha(inbox / f'{k}.png')]
     # flagged earlier but not yet redrawn (the art step stopped in between): still to redraw
@@ -1228,11 +1240,15 @@ def _check_pictures(ctx: Ctx, sc: dict, plan: dict, keys: list[str]) -> dict[str
         for k in batch:
             res = answer[k]
             seen[k] = _sha(inbox / f'{k}.png')
+            unfixed.discard(k)
             if not res['ok'] and tries.get(k, 0) < PICTURE_CHECK_TRIES and str(res.get('fix') or '').strip():
                 fixes[k] = f"{res.get('problem') or 'problem'}: {str(res['fix']).strip()[:400]}"
                 redrawn.add(k)
                 tries[k] = tries.get(k, 0) + 1
+            elif not res['ok']:                  # redrawn as often as allowed and still wrong: shown, never hidden
+                unfixed.add(k)
         write_json(path, {'checked': seen, 'redrawn': sorted(redrawn), 'tries': tries, 'pending': fixes,
+                          'unfixed': sorted(unfixed),
                           'last': {**(state.get('last') or {}), **{k: answer[k] for k in batch}}, 'at': now_iso()})
         state = read_json(path) or {}
     return fixes

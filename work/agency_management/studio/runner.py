@@ -12,6 +12,7 @@ run_stage logic (one place, for every stage of every video):
 import datetime as dt
 import json
 import os
+import re
 import sys
 import time
 from pathlib import Path
@@ -22,15 +23,27 @@ from .state import Video, append_jsonl, create, now_iso, read_json, write_json
 
 
 class Runner:
-    def __init__(self, cfg, checks=None, now=None, clock=None, log=print):
+    def __init__(self, cfg, checks=None, now=None, clock=None, log=None):
         self.cfg = cfg
         self.checks = checks or {}
         self.now = now or dt.datetime.now
         self.clock = clock or time.time
-        self.log = log
+        self.log = log or self._engine_log
         self._quarantined = {}
         self.pipes = pl.load(cfg.pipeline)
         legacy.bind(cfg)
+
+    def _engine_log(self, line):
+        """The engine's own decisions (tries, waits, limits, repairs), printed at once (a file buffer kept them from
+        the log) and kept in _studio/engine_events.jsonl with the video id, so the dashboard can show them."""
+        print(f'{self.now():%Y-%m-%d %H:%M:%S} {line}', flush=True)
+        m = re.match(r'^\S+ ([A-Z]\d{8}_\d+)\b', str(line))
+        try:
+            with (self.cfg.studio_dir / ENGINE_EVENTS).open('a', encoding='utf-8') as f:
+                f.write(json.dumps({'at': self.now().isoformat(timespec='seconds'), 'video': m[1] if m else '',
+                                    'text': str(line)[:400]}) + '\n')
+        except OSError:
+            pass
 
     # ---------------- discovery ----------------
     def _days(self):
@@ -374,7 +387,8 @@ class Runner:
             return self._finish(v, stage, 'skipped', note=res['skip'])
         if 'limit' in res:
             until = res.get('limit') or (self.now() + dt.timedelta(minutes=self.cfg.limit_wait_minutes)).isoformat(timespec='minutes')
-            write_json(self.cfg.studio_dir / 'limits.json', {'host': res.get('host'), 'until': until, 'error': res.get('error', '')[:300]})
+            if res.get('host') != 'chatgpt':      # ChatGPT's picture limit pauses this step only, never Claude/Codex work
+                write_json(self.cfg.studio_dir / 'limits.json', {'host': res.get('host'), 'until': until, 'error': res.get('error', '')[:300]})
             v.set_stage(sid, status='waiting', retry_at=until, wait_reason=f"{res.get('host')} usage limit until {until[:16].replace('T', ' ')}")
             v.update(lambda s: s.update(status='waiting'))
             self.log(f'~ {v.id} {sid}: usage limit until {until}')
@@ -506,6 +520,8 @@ class Runner:
         if retry_in:
             kw['retry_at'] = (self.now() + dt.timedelta(seconds=retry_in)).isoformat(timespec='seconds')
         cur = v.stage(stage['id'])
+        if cur.get('wait_reason') != kw['wait_reason']:       # a new reason to wait: the dashboard shows it
+            self.log(f"~ {v.id} {stage['id']} waits: {kw['wait_reason'][:200]}")
         if cur.get('status') != 'waiting' or cur.get('wait_reason') != kw['wait_reason'] or retry_in:
             v.set_stage(stage['id'], **kw)
         if v.load()['status'] != 'waiting':
@@ -641,6 +657,7 @@ def retry(cfg, ref):
 
 POSTING_STAGES = ('upload', 'schedule')
 PAUSE_FILE = 'ENGINE_PAUSED'
+ENGINE_EVENTS = 'engine_events.jsonl'
 HEARTBEAT_FILE = 'runner_heartbeat'
 PAUSED_REASON = 'engine paused by the owner - running work finishes, nothing new starts'
 

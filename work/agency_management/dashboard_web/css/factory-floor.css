@@ -145,3 +145,5 @@ a:focus-visible,.node:focus-visible{outline:2px solid var(--acid);outline-offset
 .light.off .dot{animation:pulse-red 1.6s ease-in-out infinite}@keyframes pulse-red{0%,100%{box-shadow:0 0 0 0 #ff7a6a99}50%{box-shadow:0 0 0 6px #ff7a6a00}}
 .light.on .dot{animation:breathe 3s ease-in-out infinite}@keyframes breathe{50%{opacity:.55}}
 @media(max-width:750px){.ac-grid{grid-template-columns:1fr}.ac-feed li{grid-template-columns:1fr;gap:2px}}
+.k-wait{color:#f3c766}.ac-head.wait .pulse{background:#f3c766;animation:breathe 2.4s ease-in-out infinite}
+.pc.unfixed{outline:2px solid #ff7a6a;outline-offset:-2px}.pc.unfixed figcaption{color:#ff8a7a}
