@@ -7,6 +7,16 @@ class Neo:
   self.url=url;self.seq=0;self.logical=None
   self.headers={'Content-Type':'application/json','Accept':'application/json, text/event-stream'}
   self.rpc('initialize',{'protocolVersion':'2025-03-26','capabilities':{},'clientInfo':{'name':'video-factory','version':'1.0.0'}})
+ def close(self):
+  # Give the browser connection back. Neo keeps a small pool; sessions that are never closed fill it up and every
+  # later request fails with "Failed to acquire connection from pool" (4 Dec 2026: 2.5 h of pictures never sent).
+  sid=getattr(self,'headers',{}).pop('Mcp-Session-Id',None)
+  if sid:
+   try:urllib.request.urlopen(urllib.request.Request(self.url,method='DELETE',headers={'Mcp-Session-Id':sid}),timeout=5).close()
+   except Exception:pass
+ def __enter__(self):return self
+ def __exit__(self,*exc):self.close()
+ def __del__(self):self.close()
  def rpc(self,method,params):
   self.seq+=1
   req=urllib.request.Request(self.url,data=json.dumps({'jsonrpc':'2.0','id':self.seq,'method':method,'params':params}).encode(),headers=self.headers)

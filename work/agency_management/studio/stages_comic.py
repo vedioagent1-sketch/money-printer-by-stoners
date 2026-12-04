@@ -625,6 +625,11 @@ def art(ctx: Ctx, *, opening_budget=None) -> str:
     keys = list(dict.fromkeys(k for c in sc['chapters'] for k in c['art']))
     draw_many(keys)
     missing = [k for k in keys if not (inbox / f'{k}.png').is_file()]
+    unsent = [k for k in missing if BROWSER_DOWN.search(str((receipts['pictures'].get(k) or {}).get('why') or ''))
+              and not (receipts['pictures'].get(k) or {}).get('chat')]
+    if unsent:                       # never sent (the browser could not be reached): try again later, never carry on
+        raise RuntimeError(f"the browser could not be reached for {len(unsent)} picture(s) ({', '.join(unsent[:8])}); "
+                           'nothing was sent - the art step will try again')
     for c in sc['chapters']:
         if all(k in missing for k in c['art']):
             raise Hold(f"chapter {c['id']} has no picture ({', '.join(c['art'])} failed) - raise the budget or edit "
@@ -1210,6 +1215,9 @@ def _edit_findings(rv: dict, edit: dict) -> None:
     rv['defects'] = (rv.get('defects') or []) + [
         {'id': f'm{n + i + 1}', 'severity': sev, 'root_cause': 'motion', 'start': 0, 'note': 'measured: ' + what}
         for i, (sev, what) in enumerate(found)]
+
+
+BROWSER_DOWN = re.compile(r'session start failed|connection pool|Connection refused|timed out|URLError', re.I)
 
 
 def _repair_review(ctx: Ctx, rv: dict) -> tuple[str, str] | None:
