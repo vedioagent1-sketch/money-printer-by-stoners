@@ -23,7 +23,7 @@ from pathlib import Path
 from threading import Lock
 from typing import Any
 
-from sections.engine.context import Ctx, Hold
+from sections.engine.context import Ctx, Hold, Rewind
 from studio import comic_pilot
 from studio.limits import LimitError
 from studio.resources import Wait
@@ -46,6 +46,7 @@ STYLE = ("Use the attached STYLE images for visual style ONLY; do not draw the p
          + STYLE_FROM_TEXT)
 
 
+REVIEW_FIX_ROUNDS = 2       # automatic repairs after a full-video review hold (redraw what it names) before the owner
 FIX_ROUNDS = 2              # automatic opening repairs (redraw the pictures the review names) before the owner is asked
 OPENING_REVIEW_VERSION = 5  # 2: names the pictures to redraw; 3: the character sheet is the authority;
                             # 4: still pictures are judged as stills, only clip shots must move;
@@ -1211,6 +1212,47 @@ def _edit_findings(rv: dict, edit: dict) -> None:
         for i, (sev, what) in enumerate(found)]
 
 
+def _repair_review(ctx: Ctx, rv: dict) -> tuple[str, str] | None:
+    """After a full-video review hold: the pictures the reviewer named (picture or on-picture text problems, medium or
+    worse) are set aside and redrawn with its note as the correction, then the video is rendered and reviewed again.
+    The opening keeps its own repair loop. Returns (stage to run again from, why), or None when nothing can be
+    redrawn or REVIEW_FIX_ROUNDS repairs were already made - then the owner decides."""
+    path = ctx.dir / 'art' / 'review_repair.json'
+    state = read_json(path) or {}
+    rounds = int(state.get('rounds') or 0)
+    if rounds >= REVIEW_FIX_ROUNDS:
+        return None
+    shots = (read_json(ctx.dir / 'storyboard.json') or {})
+    shots = shots.get('shots') if isinstance(shots, dict) else shots
+    opening = {t[0] for t in (read_json(ctx.dir / comic_pilot.REPORT) or {}).get('timeline') or []}
+    scenes = (read_json(ctx.dir / 'art_plan.json') or {}).get('scenes') or {}
+    fixes: dict[str, str] = {}
+    for d in rv.get('defects') or []:
+        if (not isinstance(d, dict) or d.get('severity') not in ('critical', 'high', 'medium')
+                or d.get('root_cause') not in ('asset', 'graphic', 'crop') or not str(d.get('note') or '').strip()):
+            continue
+        try:
+            at = float(d.get('start'))
+        except (TypeError, ValueError):
+            continue
+        hit = next((sh for sh in shots or [] if isinstance(sh, dict) and sh.get('start', 0) <= at < sh.get('end', 0)), None)
+        key = Path(str((hit or {}).get('src') or '')).stem
+        if key in scenes and key not in opening and key not in fixes:
+            fixes[key] = str(d['note']).strip()[:400]
+    if not fixes:
+        return None
+    _set_aside(ctx.dir, list(fixes), f'videoreview{rounds + 1}')
+    redraw_path = ctx.dir / 'art' / 'redraw.json'
+    redraw = read_json(redraw_path) or {}
+    redraw['keys'] = sorted(set(redraw.get('keys') or []) | set(fixes))
+    redraw['notes'] = {**(redraw.get('notes') or {}), **fixes}
+    write_json(redraw_path, redraw)
+    write_json(path, {'rounds': rounds + 1, 'history': (state.get('history') or []) + [
+        {'round': rounds + 1, 'fixes': fixes, 'at': now_iso()}]})
+    return 'art', (f"review repair {rounds + 1}/{REVIEW_FIX_ROUNDS}: redrawing {', '.join(fixes)} from the review's "
+                   'notes, then rendering and reviewing again')
+
+
 def review(ctx: Ctx) -> str:
     """Creative review of this exact export (the factory's rubric scoring, the comic profile's weights). The reviewer
     sees frames; the voice and audio are rated from measurements (Kokoro + alignment, loudness)."""
@@ -1255,10 +1297,15 @@ def review(ctx: Ctx) -> str:
                                           'decision': score['decision'], 'total': score['total'],
                                           'defects': rv.get('defects') or [], 'at': now_iso()}])
     if score['decision'] != 'PASS':
-        raise Hold(f"creative review {score['decision']} ({score['total']}/100): "
-                   + '; '.join([*score['hard_failures'], *[f'{k} below minimum' for k in score['below_minimum']],
-                                *[d.get('note', '')[:120] for d in rv.get('defects') or []
-                                  if d.get('severity') in ('critical', 'high')]])[:600])
+        why = (f"creative review {score['decision']} ({score['total']}/100): "
+               + '; '.join([*score['hard_failures'], *[f'{k} below minimum' for k in score['below_minimum']],
+                            *[d.get('note', '')[:120] for d in rv.get('defects') or []
+                              if d.get('severity') in ('critical', 'high')]])[:600])
+        repair = _repair_review(ctx, rv)
+        if repair:
+            _status(ctx, repair[1])
+            raise Rewind(repair[0], f'{why[:300]} -> {repair[1]}', keep=('voice',))
+        raise Hold(why)
     return f"creative review PASS {score['total']}/100"
 
 

@@ -105,12 +105,14 @@ def shot_clip(shot, layout, tmp, i):
         timeline = (f'trim=duration={motion:.6f},setpts=PTS-STARTPTS,'
                     f'tpad=stop_mode=clone:stop_duration={dur:.6f},' if motion else '')
         fg = f'scale={W}:{box_h}:force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1'
-        if still and shot.get('view'):
-            # a later view of a long-held picture: a slow pull-back (odd views) or push-in (even views) that only ever
-            # shrinks the whole picture inside the frame - the screen changes, no pixel of the picture is cropped
-            k = f'(1-0.08*on/{n})' if shot['view'] % 2 else f'(0.92+0.08*on/{n})'
+        if still:
+            # A still never freezes (judge-video: frozen shots read as a slideshow): the whole picture slowly pushes
+            # in or pulls back while staying inside the frame, so no pixel of it is ever cropped. Later views of a
+            # long-held picture start at a clearly different size, which reads as a cut to a new framing.
+            a, b = ((0.93, 1.0), (0.84, 0.92), (1.0, 0.92))[int(shot.get('view') or 0) % 3]
+            k = f'({a}+{b - a:.2f}*n/{max(1, n - 1)})'                      # the last frame reaches b exactly
             fg = (f"scale=w='trunc({W}*{k}/2)*2':h='trunc({box_h}*{k}/2)*2':force_original_aspect_ratio=decrease"
-                  f':eval=frame,setsar=1').replace('on/', 'n/')
+                  f':eval=frame,setsar=1')
         expr = (f'[0:v]fps={FPS},{timeline}split=2[a][b];'
                 f'[a]scale={W//4}:{H//4}:force_original_aspect_ratio=increase,crop={W//4}:{H//4},'
                 f'gblur=sigma=12,eq=brightness=-0.25:saturation=0.74,scale={W}:{H},setsar=1[bg];'

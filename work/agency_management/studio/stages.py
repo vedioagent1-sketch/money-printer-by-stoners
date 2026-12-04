@@ -4,6 +4,7 @@ import subprocess as subprocess
 from sections.engine.context import (
     Ctx as Ctx,
     Hold as Hold,
+    Rewind as Rewind,
     Skip as Skip,
     _tail as _tail,
 )

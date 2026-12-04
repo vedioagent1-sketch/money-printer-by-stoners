@@ -367,7 +367,8 @@ def test_safe_frame_preserves_top_and_bottom_source_pixels(tmp_path, monkeypatch
     draw.rectangle((80,166,190,179),fill='#f00000')
     src = tmp_path/'picture.png'; im.save(src)
     out = ffrender.shot_clip(dict(src=str(src),start=0,end=.3,safe_frame=True),layout,tmp_path,0)
-    raw = subprocess.check_output(['ffmpeg','-v','error','-i',str(out),'-frames:v','1','-c:v','png','-threads','1','-f','image2pipe','-'])
+    # a still moves (crop-free push-in): its last frame shows the whole picture at full fit
+    raw = subprocess.check_output(['ffmpeg','-v','error','-i',str(out),'-vf','reverse','-frames:v','1','-c:v','png','-threads','1','-f','image2pipe','-'])
     import io
     final = Image.open(io.BytesIO(raw)).convert('RGB')
     if layout == 'long':

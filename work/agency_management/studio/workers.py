@@ -32,7 +32,9 @@ def result_path(video, sid):
 
 def classify(exc, cfg=None):
     """Turn whatever a step raised into a result dict."""
-    from .stages import Hold, Skip
+    from .stages import Hold, Rewind, Skip
+    if isinstance(exc, Rewind):               # the step repaired its own hold: run again from an earlier stage
+        return {'rewind': exc.to, 'keep': list(exc.keep), 'error': f'REPAIR: {exc}'}
     if isinstance(exc, Hold):                 # quality hold: fail now, visibly, without spending retries
         return {'error': f'HELD: {exc}', 'final': True}
     if isinstance(exc, Wait):

@@ -366,6 +366,8 @@ class Runner:
             else:
                 res = {'error': err, 'from_gate': True,
                        'final': any(problem['severity'] == 'hold' for problem in issues)}
+        if 'rewind' in res:
+            return self._rewind(v, stage, res)
         if 'wait' in res:
             return self._wait(v, stage, res['wait'], retry_in=max(1, self.cfg.tick_seconds // 2))
         if 'skip' in res:
@@ -402,6 +404,27 @@ class Runner:
         v.update(lambda s: s.update(status='failed'))
         self._report(v, stage, 'failed', err)
         self.log(f'X {v.id} {sid} FAILED after {attempts} tries: {err.splitlines()[0][:160]}')
+
+    def _rewind(self, v, stage, res):
+        """A step repaired the cause of its own hold: the stages from `rewind` on run again (kept ones stay done),
+        recorded as the factory's own repair."""
+        from . import interventions
+        ids = [s['id'] for s in v.load().get('pipeline', [])]
+        to, why = res['rewind'], str(res.get('error') or 'self-repair')
+        if to not in ids or ids.index(to) > ids.index(stage['id']):
+            return self._handle(v, stage, {'error': f'{why} (cannot run again from "{to}")', 'final': True})
+        keep = set(res.get('keep') or []) - {stage['id'], to}
+        again = [i for i in ids[ids.index(to):] if i not in keep]
+
+        def fn(cur):
+            for i in again:
+                cur['stages'].setdefault(i, {}).update(status='pending', attempts=0, retry_at=None, wait_reason=None,
+                                                       error=None, mechanic=False, note=None, ended=None, pid=None)
+            cur['stages'][stage['id']]['last_error'] = why[:2000]
+            cur['status'] = 'pending'
+        v.update(fn)
+        interventions.record(v.dir, 'self_repair', why.removeprefix('REPAIR: '), by='factory (self-repair)')
+        self.log(f'~ {v.id} {stage["id"]}: self-repair, running again from {to}: {why[:160]}')
 
     def _record_gate(self, v, stage, results):
         def update(state):

@@ -15,6 +15,16 @@ class Hold(Exception):
     pictures must never be finished or posted). The stage fails at once and shows the reason on the board."""
 
 
+class Rewind(Exception):
+    """The stage repaired the cause of its own hold (for example: set aside the pictures a review rejected, with the
+    reviewer's notes for the redraw). The runner runs the pipeline again from stage `to`; stages in `keep` stay done
+    (their outputs do not depend on the repair). The step itself limits how often it repairs."""
+
+    def __init__(self, to: str, why: str, keep: tuple[str, ...] = ()) -> None:
+        super().__init__(why)
+        self.to, self.keep = to, tuple(keep)
+
+
 class Ctx:
     def __init__(self, cfg: Any, video: Any, stage: Any, last_error: str | None = None) -> None:
         self.cfg, self.video, self.stage, self.last_error = cfg, video, stage, last_error
