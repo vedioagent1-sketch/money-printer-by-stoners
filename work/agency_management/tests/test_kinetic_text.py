@@ -28,9 +28,10 @@ def test_long_titles_and_labels_are_revealed_not_static(tmp_path):
         {'text': 'Latveria, 1962', 'start': 3, 'end': 5.3, 'pos': 'top', 'kind': 'label'}]})
     assert not any(',Cap,' in e for e in ev)                  # long videos keep subtitles in the separate .srt
     title, bar, label = ev
-    assert r'\clip(' in title and r'\fsp' in title and r'\blur' in title
+    assert r'\fsp' in title and r'\blur' in title
+    assert not any(r'\clip(' in e for e in ev)               # never a partial wipe: a cut-off "#57-60" read as "#5"
     assert r'\p1' in bar and r'\t(0,420' in bar
-    assert r'\clip(' in label and 'LATVERIA, 1962' in label
+    assert r'\move(' in label and r'\fsp' in label and 'LATVERIA, 1962' in label
 
 
 def test_long_cued_picture_cuts_to_moving_views_not_one_frozen_hold(tmp_path):

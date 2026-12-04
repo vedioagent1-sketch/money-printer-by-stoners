@@ -142,9 +142,16 @@ def model(lang: str, engine: str = 'chatterbox'):
 def synth(text: str, lang: str, seed: int, vcfg: dict | None = None) -> tuple[np.ndarray, int]:
     vcfg = vcfg or {'engine': 'chatterbox', **VOICES[lang]}
     engine, p = vcfg.get('engine', 'chatterbox'), vcfg['params']
+    from . import names
     if engine == 'kokoro':                                 # deterministic: a re-take of the same text is identical
-        y, sr = model(lang, 'kokoro').create(text, voice=p['voice'], speed=float(p['speed']), lang=p['lang'])
+        k = model(lang, 'kokoro')
+        if names.MARK.search(text):                        # names from the pronunciation list: exact sounds
+            ph = names.phonemes(text, lambda t: k.tokenizer.phonemize(t, p['lang']))
+            y, sr = k.create(ph, voice=p['voice'], speed=float(p['speed']), lang=p['lang'], is_phonemes=True)
+        else:
+            y, sr = k.create(text, voice=p['voice'], speed=float(p['speed']), lang=p['lang'])
         return np.asarray(y, np.float32), int(sr)
+    text = names.plain(text)
     if engine == 'piper':
         chunks = list(model(lang, 'piper').synthesize(text))
         return np.concatenate([c.audio_float_array for c in chunks]).astype(np.float32), int(chunks[0].sample_rate)

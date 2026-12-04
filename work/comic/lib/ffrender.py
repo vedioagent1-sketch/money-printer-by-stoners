@@ -248,21 +248,16 @@ def ass(spec, path):
             y = round(H * .055)
             size = round(H * .052)
             txt = t['text'].upper()
-            tw = _measurer(size)(txt) + 2 * size
-            x0, x1 = round(W / 2 - tw / 2), round(W / 2 + tw / 2)
+            # the whole text is readable from the first frame: a partial wipe once showed "#5" for "#57-60"
             lines.append(f'Dialogue: 2,{ts(t["start"])},{ts(t["end"])},Title,,0,0,0,,'
-                         rf'{{\an8\pos({W // 2},{y})\fs{size}\bord2\shad1\blur5\t(0,220,\blur0)'
-                         rf'\clip({x0},0,{x0 + 1},{round(H * .2)})\t(0,480,0.7,\clip({x0},0,{x1},{round(H * .2)}))'
-                         rf'\fad(0,220)}}{txt}')
+                         rf'{{\an8\move({W // 2},{y - round(size * .6)},{W // 2},{y},0,260)\fs{size}\bord2\shad1'
+                         rf'\blur5\t(0,220,\blur0)\fsp12\t(0,420,0.6,\fsp0)\fad(120,220)}}{txt}')
             continue
         y = round(H * (0.10 if t.get('pos', 'top') == 'top' else 0.42))
         txt = t['text'].upper().replace('\n', '\\N')
         rows = txt.count('\\N') + 1
-        band = round(title * 1.3 * rows) + 40
-        reveal = (rf'\clip({W // 2 - 2},{y - 20},{W // 2 + 2},{y + band})'
-                  rf'\t(0,420,0.6,\clip(0,{y - 20},{W},{y + band}))')
         lines.append(f'Dialogue: 2,{ts(t["start"])},{ts(t["end"])},Title,,0,0,0,,'
-                     f'{{\\an8\\pos({W // 2},{y}){reveal}\\blur10\\t(0,300,\\blur0)\\fsp22\\t(0,520,0.5,\\fsp1)'
+                     f'{{\\an8\\pos({W // 2},{y})\\fad(140,0)\\blur10\\t(0,300,\\blur0)\\fsp22\\t(0,520,0.5,\\fsp1)'
                      f'\\t({max(0, out_at)},{round(dur * 1000)},\\blur8)\\fad(0,260)}}{txt}')
         bar_y = y + round(title * 1.25 * rows)
         lines.append(f'Dialogue: 2,{ts(t["start"] + 0.15)},{ts(t["end"])},Title,,0,0,0,,'

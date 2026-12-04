@@ -87,9 +87,12 @@ def _say_number_under_100(n):
 
 def spoken_text(text, overrides=None):
     """Apply pronunciation rules to the TTS copy only; captions and fact-checked text keep digits."""
-    for key, value in sorted((overrides or {}).items(), key=lambda x: -len(x[0])):
-        if key and isinstance(value, str):
-            text = re.sub(r'(?<!\w)' + re.escape(key) + r'(?!\w)', lambda _: value, text)
+    from studio.pro import names                     # respellings become exact sounds, never letters read aloud
+    rules = {**names.found(text), **{k: v for k, v in (overrides or {}).items() if k and isinstance(v, str)}}
+    if rules:                                        # one pass, longest name first: a name is never re-matched
+        alt = '|'.join(re.escape(k) for k in sorted(rules, key=len, reverse=True))
+        text = re.sub(r'(?<!\w)(?:' + alt + r')(?!\w)',
+                      lambda m: names.mark(m[0], rules[m[0]]) if names.is_respelling(rules[m[0]]) else rules[m[0]], text)
 
     def date(m):
         before = text[:m.start()]

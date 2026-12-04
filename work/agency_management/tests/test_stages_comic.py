@@ -332,7 +332,7 @@ def test_factory_spoken_year_changes_voice_only():
     original = 'In 1962, issue 1962 was reviewed on April tenth, 1962. His 1984 comic appeared later.'
     assert longform.spoken_text(original) == ('In nineteen sixty-two, issue 1962 was reviewed on April tenth, '
                                                'nineteen sixty-two. His nineteen eighty-four comic appeared later.')
-    assert longform.spoken_text('Cynthia and Cynthiab', {'Cynthia': 'SIN-thee-uh'}) == 'SIN-thee-uh and Cynthiab'
+    assert longform.spoken_text('Cynthia and Cynthiab', {'Cynthia': 'SIN-thee-uh'}) == '⟦Cynthia|SIN-thee-uh⟧ and Cynthiab'
     assert '1962' in original
 
 
