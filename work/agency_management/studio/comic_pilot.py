@@ -358,9 +358,18 @@ def screen(folder, script, scenes, *, clip_budget, draw, generate, progress, dra
     keys = [key for key, *_ in timeline]
     if draw_many is not None:
         draw_many(keys)
+    missing = []
     for key in keys:
         if (draw_many is None and not draw(key)) or not _bound(folder / f'art/inbox/{key}.png', folder):
-            _failure(folder, f'opening artwork {key} is missing; fix the picture or its cue before bulk art', keys=keys)
+            missing.append(key)
+            if draw_many is None:   # one at a time: stop at the first failure, as before
+                break
+    if missing:
+        why = (read_json(folder / 'art_receipts.json') or {}).get('pictures') or {}
+        reasons = '; '.join(f"{key}: {str((why.get(key) or {}).get('why') or 'no reason recorded')[:120]}"
+                            for key in missing)
+        _failure(folder, f"opening artwork {', '.join(missing)} is missing ({reasons}); "
+                 'fix the picture or its cue before bulk art', keys=keys, missing=missing)
     art_paths = [f'art/inbox/{k}.png' for k in keys]
     if len(set(_inputs(folder, art_paths).values())) != len(art_paths):
         _failure(folder, 'duplicate opening pictures; distinct cues must have distinct scene images', keys=keys)

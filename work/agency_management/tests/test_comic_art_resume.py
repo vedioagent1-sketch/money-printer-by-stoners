@@ -254,7 +254,8 @@ def test_four_images_serialize_browser_setup_but_wait_in_parallel(tmp_path, monk
 
     def snapshot(_browser, page):
         if page in preparing:
-            return 'button "Add photos & files" [ref=e7]\nbutton "Remove reference"'
+            return ('button "Add files and more" [ref=e5]\ntextbox "Ask ChatGPT" [ref=e6]: "\\n"\n'
+                    'button "Add photos & files" [ref=e7]\nbutton "Remove reference"')
         waiting.wait(timeout=5)
         return 'region "Conversation"\nheading "ChatGPT said:"\nbutton "Generated image 1"'
 
@@ -271,3 +272,89 @@ def test_four_images_serialize_browser_setup_but_wait_in_parallel(tmp_path, monk
             range(1, 5),
         ))
     assert all(rec['sent'] and len(rec['images']) == 1 for rec in receipts)
+
+
+EMPTY = '- form\n  - button "Add files and more" [ref=e5]\n  - textbox "Ask ChatGPT" [ref=e6]: "\\n"'
+DRAFT = '- form\n  - button "Add files and more" [ref=e5]\n  - textbox "Ask ChatGPT" [ref=e6]: "Create an image. old A1 prompt"'
+
+
+def scripted(monkeypatch, pages):
+    """A browser whose composer shows each snapshot in turn (the last one repeats)."""
+    shown = list(pages)
+    monkeypatch.setattr(image, 'snap', lambda *_: shown.pop(0) if len(shown) > 1 else shown[0])
+    monkeypatch.setattr(image, 'time', SimpleNamespace(
+        time=image.time.time, strftime=image.time.strftime, monotonic=image.time.monotonic, sleep=lambda _: None))
+    return Mock()
+
+
+def test_restored_draft_is_cleared_before_attaching(monkeypatch):
+    n = scripted(monkeypatch, [DRAFT, EMPTY])
+    image._clear_composer(n, 7, attach=True)
+    code = n.run.call_args.args[0]
+    assert "click('e6')" in code and 'Control+a' in code and 'Delete' in code and 'Send' not in code
+
+
+def test_leftover_attachment_is_removed_and_late_attach_button_is_awaited(monkeypatch):
+    leftover = EMPTY + '\n  - button "Remove old.png" [ref=e9]'
+    late = '- form\n  - button "Add files and more" [disabled] [ref=e5]\n  - textbox "Ask ChatGPT" [ref=e6]: "\\n"'
+    clicks = []
+    monkeypatch.setattr(image, 'click', lambda _n, _page, r: clicks.append(r))
+    n = scripted(monkeypatch, ['', late, leftover, EMPTY])
+    image._clear_composer(n, 7, attach=True)
+    assert clicks == ['e9'] and not n.run.called
+
+
+def test_composer_that_never_clears_is_a_presubmit_failure(monkeypatch):
+    n = scripted(monkeypatch, [DRAFT])
+    with pytest.raises(RuntimeError, match='old unsent prompt.*no picture request was sent'):
+        image._clear_composer(n, 7, attach=False, seconds=0)
+
+
+def test_draft_that_cannot_be_cleared_never_sends_or_charges(tmp_path, monkeypatch):
+    n = scripted(monkeypatch, [DRAFT])
+    n.run.return_value = 7
+    monkeypatch.setattr(image, 'Neo', lambda: n)
+    monkeypatch.setattr(image, 'SETUP_SECONDS', 0)
+    sent = []
+    monkeypatch.setattr(image, '_composer', lambda *a, **k: sent.append(a[2]) or True)
+    rec = image.draw(tmp_path, 'A8', PROMPT, [])
+    assert rec['sent'] is False and not rec['images'] and 'no picture request was sent' in rec['error']
+    assert sent == []
+    closed = [c for c in n.call.call_args_list if c.args[0] == 'tabs' and c.args[1].get('action') == 'close']
+    assert closed
+
+
+
+COVERED = RuntimeError('Could not fill e99: Element e99 (textbox "Ask ChatGPT") is covered by <div.flex>; no click was sent.')
+
+
+def test_covered_prompt_box_is_erased_and_filled_again_before_any_send(monkeypatch):
+    n = scripted(monkeypatch, [DRAFT])
+    calls = []
+
+    def composer(_n, _page, label, action, value=None):
+        calls.append((label, action))
+        if len(calls) == 1:
+            raise COVERED
+        return True
+
+    monkeypatch.setattr(image, '_composer', composer)
+    image._fill_prompt(n, 7, PROMPT)
+    assert calls == [(image.COMPOSER, 'fill'), (image.COMPOSER, 'fill')]
+    assert 'Control+a' in n.run.call_args.args[0]
+
+
+def test_prompt_box_that_stays_covered_is_a_presubmit_failure(monkeypatch):
+    n = scripted(monkeypatch, [EMPTY])
+    monkeypatch.setattr(image, '_composer', Mock(side_effect=COVERED))
+    with pytest.raises(RuntimeError, match='covered by an old unsent prompt; no picture request was sent'):
+        image._fill_prompt(n, 7, PROMPT)
+
+
+def test_other_browser_errors_are_not_retried(monkeypatch):
+    n = scripted(monkeypatch, [EMPTY])
+    composer = Mock(side_effect=RuntimeError('Interrupted: the person took over this page'))
+    monkeypatch.setattr(image, '_composer', composer)
+    with pytest.raises(RuntimeError, match='took over'):
+        image._fill_prompt(n, 7, PROMPT)
+    assert composer.call_count == 1

@@ -62,6 +62,76 @@ def _composer(n, page, pattern, action, value=None):
     )
 
 
+SETUP_SECONDS = 25
+COMPOSER = 'textbox "Ask ChatGPT"'
+
+
+def _draft(snapshot):
+    """Text already in the composer ('' when empty), or None while the composer is not on the page."""
+    line = next((x for x in snapshot.split('\n') if COMPOSER in x), None)
+    if line is None:
+        return None
+    m = re.search(r'\]: "(.*)"\s*$', line)
+    return m.group(1).replace('\\n', '').strip() if m else ''
+
+
+def _erase(n, page, snapshot):
+    """Select and delete the composer's text (attachments stay)."""
+    r = ref(snapshot, re.escape(COMPOSER))
+    n.run(f"const p=browser.page({page});await p.click('{r}');"
+          "await p.press('Control+a');await p.press('Delete');return 1;")
+
+
+def _fill_prompt(n, page, text, tries=3):
+    """Fill the prompt. ChatGPT can restore an old draft late, after the composer was cleared; the grown composer
+    then covers the textbox and BrowserOS refuses the fill before typing anything. Erase the text and retry."""
+    for attempt in range(tries):
+        try:
+            if _composer(n, page, COMPOSER, 'fill', text):
+                return
+            problem = 'the composer is unavailable'
+        except RuntimeError as exc:
+            if not re.search(r'is covered by|is detached|no visible click area', str(exc)):
+                raise
+            problem = 'the composer was covered by an old unsent prompt'
+        if attempt + 1 < tries:
+            time.sleep(1.5)
+            with suppress(RuntimeError):
+                s = snap(n, page)
+                if _draft(s):
+                    _erase(n, page, s)
+    raise RuntimeError(f'ChatGPT was not ready: {problem}; no picture request was sent')
+
+
+def _clear_composer(n, page, attach, seconds=SETUP_SECONDS):
+    """Wait for a usable, empty composer before any attachment or prompt.
+    A new ChatGPT chat restores the last prompt (often the picture another tab just sent) as an unsent draft;
+    the long draft grows the composer until its own toolbar covers the textbox, so the next fill is refused.
+    Only the composer's own text and attachments are cleared; nothing is sent."""
+    deadline = time.monotonic() + seconds
+    problem = 'the composer did not load'
+    while True:
+        s = snap(n, page)
+        draft = _draft(s)
+        form = s[s.find('- form'):] if '- form' in s else ''
+        leftovers = REF.findall('\n'.join(x for x in form.split('\n') if 'button "Remove ' in x))
+        attach_ready = not attach or any('button "Add files and more"' in x and '[disabled]' not in x
+                                         for x in s.split('\n'))
+        if draft == '' and not leftovers and attach_ready:
+            return
+        if draft:
+            problem = 'an old unsent prompt stayed in the composer'
+            _erase(n, page, s)
+        elif leftovers:
+            problem = 'old attachments stayed in the composer'
+            click(n, page, leftovers[0])
+        elif draft is not None:
+            problem = 'the attachment button did not become ready'
+        if time.monotonic() >= deadline:
+            raise RuntimeError(f'ChatGPT was not ready: {problem}; no picture request was sent')
+        time.sleep(1)
+
+
 def fetch(n, page, dst, tries=3):
     """Open the generated image's viewer and download it; retried, since a download can time out."""
     err = None
@@ -373,6 +443,7 @@ def draw(ep, key, text, refs, ledger=None, progress=None, *, keep_chat=False):
         with _BROWSER_INTERACTION:
             n = Neo()
             page = n.run("const p=await browser.open('https://chatgpt.com/');await p.waitForTime(3000);return p.id;")
+            _clear_composer(n, page, attach=bool(refs))
             if refs:
                 if not _composer(n, page, 'button "Add files and more"', 'click'):
                     raise RuntimeError('ChatGPT attachment menu is unavailable; no picture request was sent')
@@ -386,8 +457,7 @@ def draw(ep, key, text, refs, ledger=None, progress=None, *, keep_chat=False):
                 else:
                     raise RuntimeError('ChatGPT did not attach all reference files; no picture request was sent')
             n.run(f"const p=browser.page({page});await p.press('Escape');return true;")
-            if not _composer(n, page, 'textbox "Ask ChatGPT"', 'fill', text):
-                raise RuntimeError('ChatGPT picture composer is unavailable')
+            _fill_prompt(n, page, text)
             intent = {'stem': stem, 'key': key, 'sent': True, 'images': [], 'chat': '',
                       'prompt_sha256': prompt_hash, 'error': 'Sent or awaiting send confirmation'}
             for _ in range(30):

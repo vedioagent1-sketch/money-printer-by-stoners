@@ -282,3 +282,25 @@ def test_opening_cut_repair_rechecks_the_same_quality_limits(tmp_path):
 
     words[49].pop('measured')
     assert pilot._repair_opening_cut(chapter, words, 42.1, scenes) is None
+
+
+def test_parallel_opening_hold_names_every_missing_picture_and_its_reason(tmp_path, monkeypatch):
+    script, scenes, events, draw, generate = mock_work(tmp_path, monkeypatch)
+    write_json(tmp_path/'art_receipts.json', {'pictures': {
+        'A2': {'ok': False, 'why': 'ChatGPT attachment menu is unavailable; no picture request was sent'},
+        'A4': {'ok': False, 'why': 'ChatGPT was not ready: an old unsent prompt stayed in the composer'}}})
+
+    def draw_many(keys):
+        for key in keys:
+            if key not in ('A2', 'A4'):
+                draw(key)
+
+    stage._lib()
+    with pytest.raises(Hold) as held:
+        pilot.screen(tmp_path, script, scenes, clip_budget=3, draw=draw, generate=generate,
+                     progress=lambda _: None, draw_many=draw_many)
+    message = str(held.value)
+    assert 'opening artwork A2, A4 is missing' in message
+    assert 'A2: ChatGPT attachment menu is unavailable' in message and 'A4: ChatGPT was not ready' in message
+    assert read_json(tmp_path/pilot.REPORT)['missing'] == ['A2', 'A4']
+    assert not any(event[0] in ('animate', 'screen') for event in events)
