@@ -21,8 +21,9 @@ from pathlib import Path
 HOST = 'codex-image'
 TIMEOUT = 15 * 60
 LIMIT = re.compile(r'usage limit|hit your .{0,20}limit|limit reached|quota|try again (?:at|in)', re.I)
-REFUSED = re.compile(r"(?:can.?t|cannot|unable to|not able to|won.?t) (?:help|create|generate|make|draw)|content polic",
-                     re.I)
+# Codex's image tool turning a picture down ("The image generation tool blocked the request"): reworded, not retried
+REFUSED = re.compile(r"(?:can.?t|cannot|unable to|not able to|won.?t) (?:help|create|generate|make|draw)|content polic|"
+                     r"\b(?:blocked|rejected|declined|refused)\b", re.I)
 # The owner's global Codex notes ask every session to read the factory handoff first: a drawing call must not
 TASK = ('This is one drawing task. Your global notes and the factory handoff files do not apply to it: do not run '
         'commands or read files. Call your image generation tool exactly once, using the attached pictures as '

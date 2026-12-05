@@ -37,6 +37,7 @@ if mode == 'picture':
     text = 'done'
 else:
     text = {{'limit': "You've hit your usage limit. Try again in 2h 5m.", 'refused': "I can't help create that image.",
+             'blocked': 'The image generation tool blocked the request. No image was produced.',
              'silent': 'Here is a description instead.'}}[mode]
 print(json.dumps({{'type': 'item.completed', 'item': {{'type': 'agent_message', 'text': text}}}}), flush=True)
 '''
@@ -74,7 +75,8 @@ def test_codex_draws_the_picture_with_its_references_and_no_extra_work(fake_code
     assert read_json(ep / 'art/raw' / f"{rec['stem']}.json")['images'] == rec['images']
 
 
-@pytest.mark.parametrize('mode, field', [('limit', 'limit'), ('refused', 'refused'), ('silent', 'failed')])
+@pytest.mark.parametrize('mode, field', [('limit', 'limit'), ('refused', 'refused'), ('blocked', 'refused'),
+                                         ('silent', 'failed')])
 def test_codex_without_a_picture_says_why(fake_codex, mode, field):
     ep, rec, _ = fake_codex(mode)
     assert not rec['images'] and rec[field] and not (ep / 'art/inbox/A7.png').exists()
