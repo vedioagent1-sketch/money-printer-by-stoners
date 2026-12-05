@@ -2,12 +2,9 @@
 
 Rule (patched by hand three times in one week): a missing resource makes the stage WAIT. It never uses up a try.
 """
-import csv
 import glob
-import io
 import re
 import socket
-import subprocess
 import sys
 import time
 from pathlib import Path
@@ -128,7 +125,7 @@ def check_ai(cfg):
 
 # ---- the internet: checked by the system itself, never guessed from a failed picture or AI call ----
 ONLINE_HOSTS = (('chatgpt.com', 443), ('api.anthropic.com', 443), ('1.1.1.1', 443))
-ONLINE_NEEDS = {'browser', 'ai', 'net'}     # stages that need these also need the internet
+ONLINE_NEEDS = {'browser', 'ai', 'net', 'pictures'}   # stages that need these also need the internet
 OFFLINE = 'no internet connection - online work waits and continues by itself when the connection is back'
 _online: dict = {'at': -1e9, 'why': None}
 

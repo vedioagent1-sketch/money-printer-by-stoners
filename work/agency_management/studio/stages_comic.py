@@ -2,7 +2,8 @@
 
 A long video (L<date>_N) goes research -> script -> art -> animate -> voice -> render -> review -> shorts -> package ->
 upload; every chapter becomes its own Short job (S<date>_N: cut -> package -> upload). The work itself is done by
-work/comic/lib (ChatGPT pictures in BrowserOS, local 2.5D motion, Kokoro voice, the ffmpeg renderer); these steps write the
+work/comic/lib (pictures through Codex - ChatGPT in BrowserOS while Codex is at its limit -, local 2.5D motion, Kokoro
+voice, the ffmpeg renderer); these steps write the
 factory's records so every gate, the release check and every dashboard page treat comic videos like any other:
 factcheck.json / pro_job.json (facts), storyboard.json / video.mp4 / subtitles.srt (edit), qc.json + upload.json
 (technical QC), provenance.json (a licence record per picture), creative_qc.json (creative review).
@@ -96,21 +97,24 @@ EXTRA_PICTURES = 'extra_pictures.json'
 
 FAILED_IN_A_ROW = 3
 FAILED_REST_MINUTES = 30
-FAILED_PER_PICTURE = 3          # one picture ChatGPT failed this often is not asked for again in this art step
+FAILED_PER_PICTURE = 3          # a picture that failed this often is not asked for again in this art step
 
 
 def _charged(rec: dict) -> bool:
-    """A request uses the picture allowance unless nothing was sent or ChatGPT made no picture (limit, failure)."""
+    """A request uses the picture allowance unless nothing was sent or no picture was made (limit, failure)."""
     return rec.get('sent', True) is not False and not rec.get('limit') and not rec.get('failed')
 
 
+CODEX_LIMIT = 'codex_drawing_limit.json'   # in the studio folder: Codex is at its usage limit until `until`
+
+
 def _failures(folder: Path, key: str) -> int:
-    """How often ChatGPT answered "image generation failed" for this picture."""
+    """How often drawing this picture gave no picture and no reason ("image generation failed")."""
     return sum(1 for f in (folder / 'art' / 'raw').glob(f'*-{key}.json') if (read_json(f) or {}).get('failed'))
 
 
 def _failing(folder: Path) -> bool:
-    """ChatGPT's last FAILED_IN_A_ROW finished requests all failed: it is struggling, so drawing rests."""
+    """The last FAILED_IN_A_ROW finished requests all failed (no picture, no reason): drawing rests a while."""
     done = [r for r in (read_json(f) or {} for f in sorted((folder / 'art' / 'raw').glob('*.json')))
             if r.get('images') or r.get('failed') or r.get('refused') or r.get('limit')]
     return len(done) >= FAILED_IN_A_ROW and all(r.get('failed') for r in done[-FAILED_IN_A_ROW:])
@@ -412,10 +416,12 @@ def _ref_for(names: list[str], strips: dict[str, Path], out_dir: Path, key: str)
 
 
 def art(ctx: Ctx, *, opening_budget=None) -> str:
-    """Every planned picture via the owner's ChatGPT (BrowserOS), within the owner's budget. A refused or failed picture
-    is reported; the chapter reuses its other pictures. Pictures already drawn are kept (a retry continues)."""
+    """Every planned picture through Codex's image tool (the owner's ChatGPT plan); while Codex is at its usage limit,
+    through ChatGPT in the browser (BrowserOS). Within the owner's budget. A refused or failed picture is reported; the
+    chapter reuses its other pictures. Pictures already drawn are kept (a retry continues)."""
     _lib()
     import chatgpt_image as cg
+    import codex_image as cx
     plan = read_json(ctx.dir / 'art_plan.json')
     sc = read_json(ctx.dir / 'script.json')
     limits = opening_budget if opening_budget is not None else _budget(ctx)
@@ -440,6 +446,25 @@ def art(ctx: Ctx, *, opening_budget=None) -> str:
         with receipt_lock:
             _status(ctx, message)
 
+    codex_limit = Path(ctx.cfg.studio_dir) / CODEX_LIMIT
+
+    def by_codex(key, text, refs):
+        """The picture through Codex; None while Codex is at its usage limit (factory-wide, until the reset it gave,
+        else an hour): the browser draws it instead."""
+        if dt.datetime.now().isoformat() < str((read_json(codex_limit) or {}).get('until') or ''):
+            return None
+        ledger = Path(ctx.cfg.studio_dir) / 'comic_calls.jsonl'
+        rec = cx.draw(ctx.dir, key, text, refs, ledger=ledger, progress=lambda m: picture_progress(f'{key}: {m}'))
+        if not rec['limit']:
+            return rec
+        from studio.limits import parse_reset
+        until = parse_reset(rec['error']) or dt.datetime.now() + dt.timedelta(hours=1)
+        with receipt_lock:                   # parallel pictures can reach the limit at the same moment
+            write_json(codex_limit, {'until': until.isoformat(timespec='seconds'), 'why': rec['error'][:300],
+                                     'at': now_iso()})
+        picture_progress(f'{key}: Codex is at its usage limit until {until:%H:%M} - the browser draws meanwhile')
+        return None
+
     def one(key, text, refs):
         nonlocal charged
         if (inbox / f'{key}.png').is_file():
@@ -448,16 +473,17 @@ def art(ctx: Ctx, *, opening_budget=None) -> str:
             offline = check_internet()           # the system checks the connection before every picture request
             if offline:
                 raise Wait(f'paused before {key}: {offline}')
-            rec = cg.recover_pending(ctx.dir, key, text)
+            rec = cx.recover_pending(ctx.dir, key, text) or cg.recover_pending(ctx.dir, key, text)
             if rec is None:
                 with receipt_lock:
                     if charged >= budget:
                         receipts['pictures'][key] = {'ok': False, 'why': f'picture budget used ({budget})'}
                         return False
                     charged += 1  # reserve before opening a tab, even if another tab has not written its intent yet
-                rec = cg.draw(ctx.dir, key, text, refs, ledger=Path(ctx.cfg.studio_dir) / 'comic_calls.jsonl',
-                              progress=lambda message: picture_progress(f'{key}: {message}'),
-                              **({'keep_chat': True} if opening_budget is not None else {}))
+                rec = by_codex(key, text, refs) or cg.draw(
+                    ctx.dir, key, text, refs, ledger=Path(ctx.cfg.studio_dir) / 'comic_calls.jsonl',
+                    progress=lambda message: picture_progress(f'{key}: {message}'),
+                    **({'keep_chat': True} if opening_budget is not None else {}))
         except (ConnectionError, OSError) as exc:
             raise Wait(f'BrowserOS is not reachable ({str(exc)[:80]}) - open BrowserOS, signed in to chatgpt.com') from exc
         except RuntimeError as exc:
@@ -472,8 +498,8 @@ def art(ctx: Ctx, *, opening_budget=None) -> str:
             raise Wait(f'Waiting for original picture {key}: {rec["error"] or "no finished image yet"}')
         if comic_pilot.enabled(sc) and not bulk and (rec.get('refused') or rec.get('recovery_checks')) and not rec['images']:
             raise Hold(f'Opening picture {key}: {rec["error"]}')
-        if rec.get('failed') and _failing(ctx.dir):  # ChatGPT keeps failing: rest, then try again
-            raise LimitError('chatgpt', f'ChatGPT failed {FAILED_IN_A_ROW} pictures in a row - drawing rests '
+        if rec.get('failed') and _failing(ctx.dir):  # drawing keeps failing: rest, then try again
+            raise LimitError('pictures', f'{FAILED_IN_A_ROW} pictures in a row failed to draw - drawing rests '
                              f'{FAILED_REST_MINUTES} minutes, then continues', dt.datetime.now()
                              + dt.timedelta(minutes=FAILED_REST_MINUTES))
         if rec.get('limit'):                     # ChatGPT's own daily limit: wait until it resets (its reply says when)
@@ -727,8 +753,8 @@ def art(ctx: Ctx, *, opening_budget=None) -> str:
               and not (receipts['pictures'].get(k) or {}).get('chat')]
     failed = [k for k in missing if (receipts['pictures'].get(k) or {}).get('failed')
               and _failures(ctx.dir, k) < FAILED_PER_PICTURE]
-    if failed:                       # ChatGPT gave up on these (no picture made, not charged): draw them again
-        raise Wait(f"ChatGPT failed to draw {len(failed)} picture(s) ({', '.join(failed[:8])}) - drawing them again")
+    if failed:                       # no picture was made (not charged): draw them again
+        raise Wait(f"Failed to draw {len(failed)} picture(s) ({', '.join(failed[:8])}) - drawing them again")
     if unsent:                       # never sent (the browser could not be reached): try again later, never carry on
         raise Wait(f"paused: ChatGPT/the browser could not be reached for {len(unsent)} picture(s) "
                    f"({', '.join(unsent[:8])}); nothing was sent - drawing continues by itself when it is back")
@@ -985,6 +1011,7 @@ def provenance_record(folder: Path, art_dir: Path, keys: list[str], video: Path,
         r = read_json(f) or {}
         for img in r.get('images') or []:
             receipts[Path(img['file']).stem] = {'receipt': f.name, 'chat': r.get('chat', ''),
+                                                'provider': 'codex' if r.get('host') == 'codex-image' else 'chatgpt',
                                                 'prompt_sha256': r.get('prompt_sha256', '')}
     assets = []
     for k in keys:
@@ -992,7 +1019,8 @@ def provenance_record(folder: Path, art_dir: Path, keys: list[str], video: Path,
         if not p.is_file():
             continue
         r = receipts.get(k, {})
-        assets.append({'file': f'art/inbox/{k}.png', 'sha256': _sha(p), 'provider': 'chatgpt', 'media_kind': 'illustration',
+        assets.append({'file': f'art/inbox/{k}.png', 'sha256': _sha(p), 'provider': r.get('provider', 'chatgpt'),
+                       'media_kind': 'illustration',
                        'source_url': r.get('chat', ''), 'licence_text': OWN_WORK, 'licence': asdict(lic) | {'compatible': lic.compatible},
                        'verification': {'method': 'own_work', 'receipt': r.get('receipt', ''),
                                         'prompt_sha256': r.get('prompt_sha256', '')},

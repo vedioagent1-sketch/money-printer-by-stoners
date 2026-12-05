@@ -280,8 +280,8 @@ def recover_pending(ep, key, text):
         except (ValueError, OSError):
             continue
         if (not isinstance(rec, dict) or rec.get('prompt_sha256') != prompt_hash
-                or rec.get('images') or not rec.get('sent')):
-            continue
+                or rec.get('images') or not rec.get('sent') or rec.get('host') == 'codex-image'):
+            continue                             # a Codex request is collected by codex_image.recover_pending
         if rec.get('failed') or (rec.get('limit') and _limit_over(rec)):
             continue                             # no picture is coming from that request: a new one may be sent
         if rec.get('refused') or rec.get('limit'):

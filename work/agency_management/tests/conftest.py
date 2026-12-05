@@ -178,6 +178,17 @@ def _no_real_cast_check(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_real_codex(monkeypatch):
+    """Tests never start a real Codex drawing: Codex answers "usage limit", so pictures go to the (faked) browser.
+    Tests of Codex drawing replace this stub."""
+    from sections.platform.paths import add_comic_lib
+    add_comic_lib()
+    import codex_image
+    monkeypatch.setattr(codex_image, 'draw', lambda *a, **k: {'images': [], 'limit': True, 'refused': False,
+                                                             'failed': False, 'error': 'no Codex in tests'})
+
+
+@pytest.fixture(autouse=True)
 def _online(monkeypatch):
     """Tests never touch the real network: the internet counts as up unless a test says otherwise."""
     from studio import resources, stages_comic

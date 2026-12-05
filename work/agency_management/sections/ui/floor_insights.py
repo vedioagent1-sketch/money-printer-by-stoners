@@ -270,18 +270,21 @@ def activity(folder: Path, studio_dir: Path, state: dict[str, Any] | None = None
         at = _stamp(f.stem)
         if not at:
             continue
+        who = 'Codex' if r.get('host') == 'codex-image' else 'ChatGPT'
         if r.get('images'):
-            text, kind = f'ChatGPT drew picture {key}', 'picture'
+            text, kind = f'{who} drew picture {key}', 'picture'
         elif r.get('sent') is False:
             text, kind = f'picture {key} not sent: ' + _txt(r.get('error'), 120), 'problem'
         elif r.get('refused'):
-            text, kind = f'ChatGPT refused picture {key}', 'problem'
+            text, kind = f'{who} refused picture {key}', 'problem'
+        elif r.get('limit') and who == 'Codex':
+            text, kind = f'Codex at its usage limit on {key} - the browser draws it (not charged)', 'wait'
         elif r.get('limit'):
             until = str(r.get('limit_until') or '')[11:16]
             text, kind = (f'ChatGPT daily picture limit on {key} - drawing waits' + (f' until {until}' if until else '')
                           + ' (not charged)'), 'wait'
         elif r.get('failed'):
-            text, kind = f'ChatGPT failed to draw {key} - it is drawn again (not charged)', 'problem'
+            text, kind = f'{who} failed to draw {key} - it is drawn again (not charged)', 'problem'
         else:
             text, kind = f'picture {key} requested: ' + (_txt(r.get('error'), 80) or 'waiting'), 'picture'
         events.append({'at': at, 'kind': kind, 'text': text, 'key': key})

@@ -387,7 +387,7 @@ class Runner:
             return self._finish(v, stage, 'skipped', note=res['skip'])
         if 'limit' in res:
             until = res.get('limit') or (self.now() + dt.timedelta(minutes=self.cfg.limit_wait_minutes)).isoformat(timespec='minutes')
-            if res.get('host') != 'chatgpt':      # ChatGPT's picture limit pauses this step only, never Claude/Codex work
+            if res.get('host') not in STEP_LIMITS:   # a picture limit or rest pauses this step only, never Claude/Codex
                 write_json(self.cfg.studio_dir / 'limits.json', {'host': res.get('host'), 'until': until, 'error': res.get('error', '')[:300]})
             v.set_stage(sid, status='waiting', retry_at=until, wait_reason=f"{res.get('host')} usage limit until {until[:16].replace('T', ' ')}")
             v.update(lambda s: s.update(status='waiting'))
@@ -644,7 +644,7 @@ def retry(cfg, ref):
     """Reset the failed (or waiting) stage of a video so the runner tries it again with fresh tries."""
     found = [p.parent for g in ('Daily/*/*/state.json', 'Extra/*/*/state.json') for p in cfg.root.glob(g)]
     found += [p.parent for p in Path(cfg.tiktok_root).glob('*/state.json')]
-    hits = [f for f in found if f.name == ref or f.name == f'_day' and ref == f'day-{f.parent.name}']
+    hits = [f for f in found if f.name == ref or f.name == '_day' and ref == f'day-{f.parent.name}']
     hits = hits or [f for f in found if ref in f.name]
     if len(hits) != 1:
         raise SystemExit(f'"{ref}" matches {len(hits)} videos: {[h.name for h in hits][:8]}')
@@ -657,6 +657,7 @@ def retry(cfg, ref):
 
 POSTING_STAGES = ('upload', 'schedule')
 PAUSE_FILE = 'ENGINE_PAUSED'
+STEP_LIMITS = ('chatgpt', 'pictures')   # LimitError hosts that pause only their own step
 ENGINE_EVENTS = 'engine_events.jsonl'
 HEARTBEAT_FILE = 'runner_heartbeat'
 PAUSED_REASON = 'engine paused by the owner - running work finishes, nothing new starts'

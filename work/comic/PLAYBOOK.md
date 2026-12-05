@@ -11,7 +11,7 @@ profile `comic_story_v1`, lines `youtube_comic` and `youtube_comic_short`, stage
 |---|---|---|---|
 | 1 | research | facts about the subject, each from 2+ websites; film details excluded | Claude (web search) |
 | 2 | script | 8-12 chapters, each a 45-60 s Short with a hook; a picture plan of ~budget/11 pictures per chapter (wide, two-shot, reaction close-up, detail; actions as 2-3 pose pictures in a row) | Claude |
-| 3 | art | a character sheet, then every picture in the owner's ChatGPT chat (BrowserOS); each chat is deleted after its picture is saved | `chatgpt_image.py` |
+| 3 | art | a character sheet, then every picture through Codex's image tool (the owner's ChatGPT plan); while Codex is at its usage limit, in the owner's ChatGPT chat (BrowserOS), each chat deleted after its picture is saved | `codex_image.py`, `chatgpt_image.py` |
 | 4 | animate | depth layers for every picture (figure cut out, room inpainted) - local, no AI calls | `motion25d.py` |
 | 5 | voice | Kokoro "Michael", paced 1.15×, word timings | `longform.py` |
 | 6 | render | 2.5D camera through each picture, a new framing every ~2.5 s (wide / medium / close, heads never cut); long video without captions + `.srt`; Shorts with red-box word captions | `ffrender.py`, `motion25d.py` |

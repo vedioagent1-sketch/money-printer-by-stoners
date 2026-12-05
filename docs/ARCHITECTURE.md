@@ -61,7 +61,8 @@ work/agency_management/
   install_assets.py       downloads the free models, voices and fonts
 work/comic/
   PLAYBOOK.md             the comic story style
-  lib/                    chatgpt_image.py (pictures) · motion25d.py (2.5D camera) · longform.py (chapters,
+  lib/                    codex_image.py (pictures) · chatgpt_image.py (pictures while Codex is at its limit) ·
+                          motion25d.py (2.5D camera) · longform.py (chapters,
                           narration) · ffrender.py (render) · judge.py (measured review) · gate.py
 .claude/skills/judge-video/   how Claude judges a video against the reference channels
 ```

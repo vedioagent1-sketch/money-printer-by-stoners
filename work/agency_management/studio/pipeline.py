@@ -4,7 +4,8 @@ from pathlib import Path
 
 from sections.base import SECTIONS
 
-RESOURCES = {'cpu', 'browser', 'phone', 'ai', 'net'}   # net = downloading/picking pictures: one at a time, beside a render
+RESOURCES = {'cpu', 'browser', 'phone', 'ai', 'net', 'pictures'}   # net = downloading/picking pictures: one at a time,
+# beside a render; pictures = drawing a video's art (Codex, the browser while Codex is at its limit): one video at a time
 FINISHED = {'done', 'skipped'}
 
 

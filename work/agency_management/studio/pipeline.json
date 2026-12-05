@@ -790,7 +790,7 @@
    "id": "art",
    "step": "studio.stages_comic:art",
    "needs": [
-    "browser"
+    "pictures"
    ],
    "outputs": [
     "art_receipts.json"
