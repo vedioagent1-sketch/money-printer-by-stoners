@@ -1157,6 +1157,9 @@ def _set_aside(folder: Path, keys: list[str], reason: str) -> None:
 PICTURE_CHECK = 'picture_check.json'
 PICTURE_CHECK_BATCH = 12
 PICTURE_CHECK_TRIES = 2                      # check rounds per art step; a picture is redrawn at most twice
+PICTURE_CHECK_RULE = 2      # 2: a redraw is judged against the instruction it was drawn from (5 Dec 2026)
+CORRECTION = re.compile(r'CORRECTION: an earlier version of this picture was rejected in review: (.+?) Fix that\. ',
+                        re.S)
 
 
 def _sentence_for(sc: dict, key: str) -> str:
@@ -1249,6 +1252,17 @@ def most_serious_first(fixes: dict[str, str]) -> list[str]:
     return sorted(order, key=lambda k: (SEVERITY.get(fixes[k].split(':', 1)[0].strip().lower(), 0), order.index(k)))
 
 
+def _drawn_from(folder: Path, key: str, sha: str) -> str:
+    """The correction the current picture was drawn to carry out (from its own request), or '' for a first drawing."""
+    for f in sorted((folder / 'art' / 'raw').glob(f'*-{key}.json'), reverse=True):
+        rec = read_json(f) or {}
+        if any(img.get('sha256') == sha for img in rec.get('images') or []):
+            prompt = f.with_name(f'{f.stem}.prompt.txt')
+            found = CORRECTION.search(prompt.read_text()) if prompt.is_file() else None
+            return found.group(1).strip() if found else ''
+    return ''
+
+
 def _check_pictures(ctx: Ctx, sc: dict, plan: dict, keys: list[str]) -> dict[str, str]:
     """Every drawn picture is looked at once, right after drawing (the final review only samples ~36 frames, so it
     found flaws a few at a time): drawn-in lettering, a picture that does not show its sentence, or a beat that does
@@ -1260,14 +1274,20 @@ def _check_pictures(ctx: Ctx, sc: dict, plan: dict, keys: list[str]) -> dict[str
     tries: dict[str, int] = {**{k: 1 for k in redrawn}, **(state.get('tries') or {})}
     unfixed = set(state.get('unfixed') or [])
     inbox = ctx.dir / 'art' / 'inbox'
+    if state.get('rule') != PICTURE_CHECK_RULE:  # redraws judged by an older rule are judged again (no picture spent)
+        for k in set(state.get('pending') or {}) | unfixed:
+            if k in seen and _drawn_from(ctx.dir, k, seen[k]):
+                seen.pop(k)
     todo = [k for k in keys if seen.get(k) != _sha(inbox / f'{k}.png')]
     # flagged earlier but not yet redrawn (the art step stopped in between): still to redraw
     fixes: dict[str, str] = {k: v for k, v in (state.get('pending') or {}).items() if k in keys and isinstance(v, str)}
     for i in range(0, len(todo), PICTURE_CHECK_BATCH):
         batch = todo[i:i + PICTURE_CHECK_BATCH]
         _status(ctx, f'picture check: {i + len(batch)}/{len(todo)} pictures')
+        drawn_from = {k: _drawn_from(ctx.dir, k, _sha(inbox / f'{k}.png')) for k in batch}
         lines = '\n'.join(f'- {k}: picture {inbox / f"{k}.png"}; narration: "{_sentence_for(sc, k)[:240]}"; planned shot: '
-                          f'"{_brief(ctx.dir, k, str((plan["scenes"].get(k) or {}).get("prompt") or ""))[:240]}"' for k in batch)
+                          f'"{_brief(ctx.dir, k, str((plan["scenes"].get(k) or {}).get("prompt") or ""))[:240]}"'
+                          + (f'; REDRAWN to carry out: "{drawn_from[k][:400]}"' if drawn_from[k] else '') for k in batch)
 
         def problems(answer, batch=batch):
             if (not isinstance(answer, dict) or set(answer) != set(batch)
@@ -1279,7 +1299,9 @@ def _check_pictures(ctx: Ctx, sc: dict, plan: dict, keys: list[str]) -> dict[str
                 'Read every image below. Each is one illustration of a narrated YouTube video, with the sentence it '
                 'illustrates. Mark ok=false when it breaks this standard: ' + PICTURE_STANDARD + ' Judge as strictly '
                 'as a final reviewer who holds the video for misleading imagery. Style, small details and camera angle '
-                'are fine.\n' + lines + '\nReturn JSON '
+                'are fine. A picture marked REDRAWN was drawn to carry out that instruction: judge it against it - '
+                'ok=true when it does what the instruction asked, shows its narration and has no lettering; never '
+                'reject it only because you would now picture the scene differently.\n' + lines + '\nReturn JSON '
                 '{"<key>": {"ok": true|false, "problem": "text|mismatch|unclear or empty", "fix": "for ok=false: one '
                 'sentence telling the illustrator what to draw instead, keeping the same story beat and no lettering"}}.',
                 problems, model=ai_model(), effort='low', tools=('Read',), tools_required=True, timeout=15 * 60)
@@ -1291,14 +1313,16 @@ def _check_pictures(ctx: Ctx, sc: dict, plan: dict, keys: list[str]) -> dict[str
             res = answer[k]
             seen[k] = _sha(inbox / f'{k}.png')
             unfixed.discard(k)
-            if not res['ok'] and tries.get(k, 0) < PICTURE_CHECK_TRIES and str(res.get('fix') or '').strip():
+            if res['ok']:
+                fixes.pop(k, None)               # flagged earlier but right now: nothing left to redraw
+            elif tries.get(k, 0) < PICTURE_CHECK_TRIES and str(res.get('fix') or '').strip():
                 fixes[k] = f"{res.get('problem') or 'problem'}: {str(res['fix']).strip()[:400]}"
                 redrawn.add(k)
                 tries[k] = tries.get(k, 0) + 1
-            elif not res['ok']:                  # redrawn as often as allowed and still wrong: shown, never hidden
+            else:                                # redrawn as often as allowed and still wrong: shown, never hidden
                 unfixed.add(k)
-        write_json(path, {'checked': seen, 'redrawn': sorted(redrawn), 'tries': tries, 'pending': fixes,
-                          'unfixed': sorted(unfixed),
+        write_json(path, {'rule': PICTURE_CHECK_RULE, 'checked': seen, 'redrawn': sorted(redrawn), 'tries': tries,
+                          'pending': fixes, 'unfixed': sorted(unfixed),
                           'last': {**(state.get('last') or {}), **{k: answer[k] for k in batch}}, 'at': now_iso()})
         state = read_json(path) or {}
     return fixes
