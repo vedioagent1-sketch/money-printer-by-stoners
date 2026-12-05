@@ -1,5 +1,4 @@
 """No provider traffic: fixture art, clocks and clips qualify the comic pilot gate."""
-from pathlib import Path
 import subprocess
 import sys
 from types import SimpleNamespace

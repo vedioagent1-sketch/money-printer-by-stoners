@@ -29,14 +29,6 @@ def require_lock(ctx, *, repairing_stage=""):
         raise Hold(f'editorial lock: {why} - run the editorial review again')
 
 
-def _pending(phase, what):
-    def step(ctx):
-        snapshot(ctx)
-        raise Hold(f'documentary_v2 {what} is not implemented yet (Phase {phase})')
-    step.__name__ = what
-    return step
-
-
 def legacy_facts(result):
     """factcheck.json in the shape the facts gate and legacy readers know, plus the v2 claim records."""
     claims = []
@@ -210,8 +202,6 @@ def editorial(ctx):
     write_json(ctx.dir / editorial_v2.BEATS, beats)
     s = record['score']
     return f"editorial PASS {s['total']}/100 after {len(record['rounds']) - 1} revision(s); {len(beats['beats'])} beats"
-
-
 
 
 def plan(ctx):

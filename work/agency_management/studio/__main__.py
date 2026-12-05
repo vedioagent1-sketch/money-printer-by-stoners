@@ -23,13 +23,12 @@
   migrate [--write]            show (or write) state.json for folders the old factory made
   --config <file>              e.g. studio/shadow.json (default studio/studio.json)
 """
-import datetime as dt
 import sys
 import time
 from pathlib import Path
 
 from . import config, migrate, runner, stages
-from .state import read_json, write_json
+from .state import read_json
 
 
 def _opt(argv, name, default=None):

@@ -156,10 +156,9 @@ def test_stock_key_is_tested_saved_locally_and_never_sent_back(tmp_path, monkeyp
 
 
 def test_footage_skips_placeholder_keys():
-    import importlib.util, pathlib
+    import importlib.util
     spec = importlib.util.find_spec('footage')
     if spec is None:
-        from studio import legacy
         from sections.platform.paths import add_import_paths
         add_import_paths()
     import footage

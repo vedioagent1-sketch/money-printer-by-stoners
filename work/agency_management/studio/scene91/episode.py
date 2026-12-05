@@ -540,66 +540,6 @@ def phone_copy(src, out, total_frames, chunk=180, height=960, crf=24, contained=
     return out
 
 
-
-def review_folder(plan, production, video, timing, words, scenes, records, profile_file, technical):
-    """Lay out a cinematic-v1 episode as the job folder the factory's creative reviewer reads
-    (studio/pro/creative_review_v2.collect), from this episode's real records - so the existing reviewer prompt,
-    rubric and server-side scoring judge it unchanged."""
-    import shutil
-    from .assets import sha256
-    folder = Path(production) / 'review_job'
-    if folder.exists():
-        shutil.rmtree(folder)
-    folder.mkdir(parents=True)
-    shutil.copy2(video, folder / 'video.mp4')
-    shutil.copy2(Path(production) / 'narration.wav', folder / 'narration.wav')
-    shutil.copy2(profile_file, folder / 'creative_profile.json')
-    digest = sha256(folder / 'video.mp4')
-    shots, decisions = [], []
-    for i, s in enumerate(scenes, 1):
-        media = [l for l in s['layers'] if l['type'] == 'media']
-        kind = 'film' if any(records[l['asset']]['kind'] == 'video' for l in media) else 'graphic'
-        sid = f'S{i}'
-        lines = [l['id'] for l in timing['lines'] if s['frames'][0] <= l['start_frame'] < s['frames'][1]] or ['L4']
-        label = next((l['text'] for l in s['layers'] if l['id'] == 'label'), None)
-        shots.append({'shot_id': sid, 'beat_id': lines[0], 'kind': kind, 'start_frame': s['frames'][0],
-                      'end_frame': s['frames'][1], 'purpose': s['intent'], 'move': json.dumps(s.get('camera', {}))[:120],
-                      'role': 'evidence' if kind == 'film' else 'explainer', 'context_label': label,
-                      'credit': ', '.join(sorted({records[l['asset']]['rights']['credit'] for l in media})) or 'original',
-                      'graphic': {'type': 'motion-graphic'} if kind == 'graphic' else None})
-        decisions.append({'shot_id': sid, 'selected': {'title': ' + '.join(records[l['asset']]['source'].get('title', l['asset'])
-                                                                          for l in media) or 'original motion graphic'}})
-    cues = []                                                  # burned-in narration captions, as the reviewer reads them
-    for s in scenes:
-        for l in s['layers']:
-            if l['type'] == 'captions':
-                for g in l['groups']:
-                    text = ' '.join(w[0] for w in g)
-                    a, b = g[0][1] / FPS, max(w[2] for w in g) / FPS
-                    cues.append({'start': round(a, 3), 'end': round(b, 3), 'text': text, 'cps': round(len(text) / max(b - a, .1), 1)})
-            elif l['type'] == 'text' and ((('reveal' in l) and len(l['text']) > 40) or
-                                          (l.get('font') == 'font_anton' and l['size'] >= .045)):
-                # a typed quote, or a narration-synced headline, is its own caption
-                a = l['frames'][0] / FPS
-                b = (l['reveal'][-1][0] if 'reveal' in l else l['frames'][1]) / FPS
-                cues.append({'start': round(a, 3), 'end': round(b, 3), 'text': l['text'], 'cps': round(len(l['text']) / max(b - a, .1), 1)})
-    (folder / 'timeline_v2.json').write_text(json.dumps({'fps': FPS, 'duration_frames': timing['total_frames'], 'shots': shots,
-                                                         'captions': {'cues': sorted(cues, key=lambda c: c['start'])},
-                                                         'audio': {'narration_sha256': sha256(folder / 'narration.wav')}}, indent=1))
-    (folder / 'asset_decisions.json').write_text(json.dumps({'shots': decisions}, indent=1))
-    (folder / 'pro_job.json').write_text(json.dumps({'lang': 'en', 'title': plan['title'], 'hook_text': plan['lines'][0]['text'],
-                                                     'script': ' '.join(l['text'] for l in plan['lines']),
-                                                     'claims': [{'id': c['id'], 'claim': c['claim'], 'status': c['status']}
-                                                                for c in plan['claims']]}, indent=1))
-    (folder / 'qc.json').write_text(json.dumps({**technical, 'video_sha256': digest}, indent=1))
-    (folder / 'alignment.json').write_text(json.dumps({'accuracy': technical.get('asr_word_match'),
-                                                       'key': {'audio_sha256': sha256(folder / 'narration.wav')},
-                                                       'words': [{**w, 'aligned': True} for w in words]}, indent=1))
-    # no narration_manifest.json: cinematic-v1 narration has no per-take voice verdict, so the reviewer correctly
-    # reports the voice as not verified instead of being handed invented segment records
-    return folder, digest
-
-
 def preview_picture_problem(report, video_sha256):
     """A preview must still be mathematically able to meet the unchanged factory threshold."""
     if report.get('video_sha256') != video_sha256:
@@ -617,22 +557,6 @@ def preview_picture_problem(report, video_sha256):
     if ceiling < 85:
         return f'Even full marks for the unreviewed dimensions would give only {ceiling:g}/100.'
     return None
-
-
-def creative_review(folder, profile_payload, gates, ask=None):
-    """The factory reviewer, unchanged: evidence from collect(), the p8-creative prompt (Codex preferred), server score."""
-    from sections.common import ask_json
-    from sections.review import creative_v2 as cq
-    from studio.pro import creative_review_v2 as crv
-    ev = crv.collect(folder)
-    answer = ask_json(cq.prompt(ev), cq.validate, ask=ask, effort='high', prefer='codex')
-    verdict = cq.score(answer, profile_payload['creative_rubric'], gates)
-    rec = {'schema_version': 1, 'video_sha256': ev['video_sha256'], 'reviewer': cq.REVIEWER_REVISION,
-           'independence': 'separate call and role; producer verdicts not shown; cannot hear audio',
-           'evidence': {k: ev[k] for k in ('sheets', 'missing', 'measurements', 'narration')}, 'gates': gates,
-           'review': answer, 'score': verdict}
-    (Path(folder) / 'creative_qc.json').write_text(json.dumps(rec, indent=1, default=str))
-    return rec
 
 
 # ---------------------------------------------------------------- Hardware-Managed Adaptive episode path (opt-in)

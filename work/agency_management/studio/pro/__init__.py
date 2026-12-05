@@ -7,8 +7,6 @@
 5 variety + fact tagging  variety.py + factcheck.py
 render.py runs make_video with these plugged in.
 """
-from pathlib import Path
-
 from ..config import PROJECT
 
 MODELS = PROJECT / 'work' / 'comic_pipeline' / 'models'

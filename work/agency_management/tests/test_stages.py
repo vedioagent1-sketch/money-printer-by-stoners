@@ -8,8 +8,8 @@ import pytest
 
 from tests.conftest import add_job
 from studio import legacy, limits, migrate, stages, workers
-from studio.resources import Wait, is_wait
-from studio.state import Video, create, read_json, write_json
+from studio.resources import is_wait
+from studio.state import Video, read_json, write_json
 
 NOW = dt.datetime(2026, 11, 19, 20, 47)
 from studio.config import HERE as _H

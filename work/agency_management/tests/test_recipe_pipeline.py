@@ -1,4 +1,3 @@
-from pathlib import Path
 
 from onboarding import recipes
 from studio.pro import recipe_sources as sources, visuals

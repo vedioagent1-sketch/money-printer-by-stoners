@@ -168,18 +168,6 @@ def camera_path(img, panels, seconds, fps=30, aspect=16 / 9, move_frac=.22, push
     return out[:n_frames]
 
 
-def render_page(img, seconds, out_size=(1920, 1080), fps=30, panels=None):
-    """Yield RGB frames reading the page panel by panel over a blurred page backdrop."""
-    from PIL import ImageFilter
-    W, H = out_size
-    page = img.convert('RGB')
-    panels = panels or detect_panels(page)
-    path = camera_path(page, panels, seconds, fps, W / H)
-    back = backdrop(page, W, H)
-    for x, y, w, h in path:
-        yield frame_at(page, back, (x, y, w, h), W, H)
-
-
 def backdrop(page, W, H):
     from PIL import ImageFilter
     q = max(W / page.width, H / page.height)

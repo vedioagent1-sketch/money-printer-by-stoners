@@ -1,6 +1,6 @@
 """Compatibility entry points for existing pro pipelines and saved step names."""
 from sections.edit.run import (
-    render_pro as render,
+    render_pro as render,  # noqa: F401 - saved step name studio.stages_pro:render
 )
 from sections.engine.context import (
     _pro_job as _pro_job,
@@ -33,5 +33,5 @@ from sections.tiktok.run import (
     adopt_english as adopt_english,
 )
 from sections.voice.run import (
-    voice_pro as voice,
+    voice_pro as voice,  # noqa: F401 - saved step name studio.stages_pro:voice
 )

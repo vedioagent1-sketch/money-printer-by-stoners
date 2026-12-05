@@ -2,7 +2,6 @@
 
 python -m studio compare 2026-11-20 [--config studio/shadow.json]   -> prints a table, writes <shadow root>/compare_<day>.md
 """
-import json
 from pathlib import Path
 
 from .config import PROJECT

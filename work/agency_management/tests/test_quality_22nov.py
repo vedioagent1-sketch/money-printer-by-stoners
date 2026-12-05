@@ -1,9 +1,8 @@
 """Owner, 22 Nov: pictures must show their sentence, shots stay calm, and a video full of mismatches is held."""
 import json
 
-import pytest
 
-from studio import runner as runner_mod, stages, workers
+from studio import stages, workers
 from studio.pro import board, matchcheck
 
 
@@ -56,7 +55,7 @@ class CV:
 
 
 def test_board_uses_cards_for_unmatched_sentences_and_keeps_shots_calm(tmp_path, monkeypatch):
-    files = make_vis(tmp_path)
+    make_vis(tmp_path)
     monkeypatch.setattr(board.faces, 'face_quality', lambda *a, **k: {'soft': False})
     monkeypatch.setattr(board.variety, 'assign', lambda jid: {'pacing': 'steady', 'opening': 'face'})
     monkeypatch.setattr(board.variety, 'PACES', {'steady': 9.0})
@@ -144,7 +143,6 @@ def test_stock_photo_faces_excluded_without_filtering_film_stills(tmp_path, monk
 def test_fallback_card_has_full_frame_texture():
     import cv2
     import numpy as np
-    from studio import legacy
 
     from sections.platform.paths import add_import_paths
     add_import_paths()

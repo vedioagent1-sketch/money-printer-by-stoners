@@ -31,7 +31,6 @@ from studio.resources import Wait, check_internet
 from studio.state import now_iso, read_json, write_json
 
 FACTORY = Path(__file__).resolve().parents[3]
-COMIC_LIB = FACTORY / 'work' / 'comic' / 'lib'
 STYLE_REFS = FACTORY / 'work' / 'comic' / 'template' / 'art' / 'refs'
 PROFILE = 'comic_story_v1'
 FORMAT_REVIEW_VERSION = 1

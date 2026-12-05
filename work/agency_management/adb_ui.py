@@ -6,7 +6,6 @@ import time
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-import sys  # noqa: E402
 from platform_paths import tool as _tool  # noqa: E402
 ADB = _tool('adb', Path(__file__).resolve().parents[1] / 'android_platform_tools' / 'adb.exe')   # mac: brew install android-platform-tools
 

@@ -2,11 +2,10 @@
 from contextvars import ContextVar
 from functools import wraps
 import importlib
-import sys
 import time
 from pathlib import Path, PureWindowsPath
 
-from sections.platform.paths import AGENCY, HELPERS, PROJECT, add_import_paths
+from sections.platform.paths import AGENCY, HELPERS, PROJECT, add_import_paths  # noqa: F401 - AGENCY: legacy.AGENCY
 from .state import append_jsonl
 from sections.platform.runtime import Paths, using_paths
 

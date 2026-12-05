@@ -51,7 +51,6 @@ def active_key(data: Path | None = None) -> str | None:
 
 
 def _profile(key: str, data: Path | None = None):
-    import sys
     from onboarding.store import Store
     return Store(data or DATA).channel(key)
 

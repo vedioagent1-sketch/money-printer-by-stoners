@@ -39,7 +39,7 @@ def bing(query, count=60):
 
 
 def ahash(img):
-    import section_support  # initializes helper imports for the standalone command
+    import section_support  # noqa: F401 - loading it sets up the factory's import paths
     from sections.common import ahash as section_ahash
     return ''.join('1' if pixel else '0' for pixel in section_ahash(img))
 

@@ -6,9 +6,7 @@ One cheap Claude Haiku vision call looks at the candidate stills for sentence 1 
 The chosen still becomes frame 0. If none qualifies, the opening is flagged (opening.json + report) so the owner sees it;
 the review step asks the same question on the finished video.
 Works for English Shorts/long videos and for German TikTok copies (Haiku reads German)."""
-import io
 import json
-import subprocess
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont

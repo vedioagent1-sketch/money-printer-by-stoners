@@ -25,8 +25,6 @@ MIN_COVERAGE = 0.90
 WORDS_PER_SECOND = (1.8, 4.5)   # above ~270 wpm is rushed; this voice reads pilot English at 3.0-4.4
 MIN_TERM_PROBABILITY = 0.6
 NOISE_INSERT_PROBABILITY = 0.3      # one short extra word heard this unsurely is ASR noise, not evidence of a defect
-DEFECTS = {'missing', 'substituted', 'inserted', 'repeated', 'incomplete_ending', 'low_coverage', 'abrupt_end', 'duration',
-           'dead_air', 'language_mismatch', 'listener_rejected', 'takes_exhausted'}
 VERIFIED_FILE = Path(__file__).with_name('lexicons') / 'verified.json'
 
 

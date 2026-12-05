@@ -403,13 +403,11 @@ def test_long_only_factory_render_never_encodes_a_short(tmp_path, monkeypatch):
 
 
 def test_deferred_short_refuses_failed_or_stale_parent_before_render(tmp_path, monkeypatch):
-    import types
     C._lib()
     import longform
     parent=tmp_path/'long'
     video=parent/'video.mp4';parent.mkdir();video.write_bytes(b'review me')
     write_json(parent/'renders/shots.json',{'shorts_deferred':True,'chapters':{'c1':{'shots':[{}]}}})
-    cfg=types.SimpleNamespace()
     child=tmp_path/'short'
     job={'parent':'long','parent_dir':str(parent),'chapter':'c1'}
     class JobCtx:

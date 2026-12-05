@@ -120,13 +120,6 @@ def to_ass(events, width=1080, height=1920, font='Anton', size=66, safe_bottom=.
     return head + '\n'.join(lines) + '\n'
 
 
-def to_srt(events):
-    def t(s):
-        ms = round(s * 1000)
-        return f'{ms // 3600000:02}:{ms // 60000 % 60:02}:{ms // 1000 % 60:02},{ms % 1000:03}'
-    return '\n'.join(f'{i}\n{t(e["start"])} --> {t(e["end"])}\n{e["text"].capitalize()}\n' for i, e in enumerate(events, 1))
-
-
 def ass_color(rgb):
     r, g, b = rgb
     return f'&H00{b:02X}{g:02X}{r:02X}'

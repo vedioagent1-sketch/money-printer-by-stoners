@@ -14,7 +14,6 @@ from sections.common import ask_json
 
 PROMPT_REVISION = 'p1-documentary-writer-2'   # 2: channel style brief (Phase 8.10)
 PURPOSES = ('hook', 'stakes', 'context', 'complication', 'mechanism', 'turn', 'outcome', 'takeaway')
-WPM = 145                                    # middle of the profile's 125-165 calibration range; the voice decides
 
 
 def words(text: str) -> int:

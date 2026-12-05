@@ -13,7 +13,6 @@ import numpy as np
 
 
 def _mask(img):
-    from . import legacy
     from sections.platform.paths import add_import_paths
     add_import_paths()
     import cutout

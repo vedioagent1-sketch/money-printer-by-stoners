@@ -215,7 +215,7 @@ def _classic_mix(sb, beats, total, tmp, ff):
         g = ';'.join(f'{p}[s{i}]' for i, p in enumerate(parts)) + ';' + ''.join(f'[s{i}]' for i in range(len(parts))) + f'amix=inputs={len(parts)}:normalize=0,apad,atrim=0:{total}[o]'
         subprocess.run([ff, '-v', 'error', '-filter_complex', g, '-map', '[o]', '-ar', '48000', '-ac', '2', '-y', fx], check=True)
     else:
-        subprocess.run([ff, '-v', 'error', '-f', 'lavfi', '-i', f'anullsrc=r=48000:cl=stereo', '-t', str(total), '-y', fx], check=True)
+        subprocess.run([ff, '-v', 'error', '-f', 'lavfi', '-i', 'anullsrc=r=48000:cl=stereo', '-t', str(total), '-y', fx], check=True)
     inputs = ['-i', sb['narration'], '-i', fx]
     graph = '[0:a]aresample=48000,aformat=channel_layouts=stereo[v];[1:a]volume=0.75[f]'
     mix = '[v][f]'

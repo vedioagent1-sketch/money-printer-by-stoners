@@ -16,8 +16,6 @@ Two plain-data records, no extra AI call:
 classifies every requirement PRESERVED | DEGRADED | OMITTED | UNSUPPORTED. Automatic classification covers only
 what can be checked mechanically (asset presence, beat coverage, declared missing artwork); the human review adds
 judgement and never the other way round. A technical pass is never reported as creative acceptance."""
-import json
-from pathlib import Path
 
 ASSET_CLASSES = ('available', 'acquirable', 'procedural', 'illustration', 'unsupported')
 ASSET_ROLES = ('evidence', 'diagram', 'prop', 'environment', 'illustration', 'character', 'footage', 'other')
@@ -27,12 +25,6 @@ STATUSES = ('PRESERVED', 'DEGRADED', 'OMITTED', 'UNSUPPORTED')
 
 
 # ------------------------------------------------------------------------------------------- asset manifest
-def load_manifest(path):
-    data = json.loads(Path(path).read_text())
-    problems = manifest_problems(data)
-    if problems:
-        raise ValueError('asset manifest: ' + '; '.join(problems))
-    return data
 
 
 def manifest_problems(data):

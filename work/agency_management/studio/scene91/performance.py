@@ -15,7 +15,7 @@ Everything here is declarative data -> per-frame transforms; nothing is specific
 * QC: measured contact approach/onset/hold/release, stance slide, per-frame joint jumps and rotation snaps (a spike
   against both neighbours, so smooth fast motion passes), floor and collider penetration, ghosting and timing.
 """
-from math import atan2, degrees, dist, pi, radians, sin, cos
+from math import dist, pi, radians, sin, cos
 
 from . import character
 
@@ -454,12 +454,7 @@ def ghosting_check(opacity_tracks, channels):
     return bad
 
 
-def angle_of(p, q):
-    return degrees(atan2(q[1] - p[1], q[0] - p[0]))
-
-
 # ------------------------------------------------------------------------------------------------ compile
-SOUND_KINDS = {'typewriter', 'bell', 'beep', 'impact', 'riser', 'wind', 'whoosh-soft', 'thud'}
 
 
 def prop_layers(props, tracks, frames, joints=None):
@@ -662,27 +657,4 @@ def segments(cast, direction, whole, span=None, max_len=character.MAX_SHOT):
                     hi = mid
         out.append((x, y))
         x = y
-    return out
-
-
-def compile_performance(spans, pack, records, rig, direction, *, env, props, channels, base):
-    """Standalone performance (character experiments): one continuous performance -> cinematic-v1 scenes over the
-    given contiguous spans (each <= 180 frames; split further only if a track needs it).
-    Direction keys: root, angles, gait, contacts, face, camera, props, sounds."""
-    start, end = spans[0][0], spans[-1][1]
-    if any(a[1] != b[0] for a, b in zip(spans, spans[1:])) or any(not 1 <= b - a <= character.MAX_SHOT for a, b in spans):
-        raise ValueError(f'spans must be contiguous, each 1-{character.MAX_SHOT} frames')
-    check_direction(rig, direction, (start, end))
-    channel_opacity(channels, direction.get('face', {}), (start, end))
-    for snd in direction.get('sounds', []):
-        if snd['kind'] not in SOUND_KINDS or not start <= snd['frame'] < end:
-            raise ValueError(f'sound {snd} not allowed')
-    cast = {'rig': rig, 'pack': {**pack, 'channels': channels}, 'set': {'env': env, 'props': props},
-            'records': records, 'channels': channels}
-    out = []
-    for span in spans:
-        for a, b in segments(cast, direction, (start, end), span):
-            layers, refs, camera, sounds = performance_layers(cast, direction, (start, end), a, b)
-            out.append({**base, 'sceneId': f"{base['sceneId']}-{a:04d}", 'frames': [a, b], 'layers': layers,
-                        'rights': {'assets': refs}, 'camera': camera or {}, 'sound': sounds})
     return out

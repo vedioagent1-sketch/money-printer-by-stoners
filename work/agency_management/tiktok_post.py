@@ -160,7 +160,7 @@ def post(upload_json):
         raise RuntimeError('phone not connected (adb)')
     name = Path(upload_json).parent.name
     dur_text, _ = mmss(spec['file'])
-    remote = push(spec['file'], name)
+    push(spec['file'], name)
     try:
         open_tiktok()
         pick_video(dur_text)

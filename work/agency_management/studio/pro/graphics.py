@@ -9,10 +9,9 @@ less reliance on film stills.
 frames(graphic, n, W, H, look) yields n PIL frames. Colours follow the video's look (accent colour, dark paper).
 """
 import json
-import math
 
 import numpy as np
-from PIL import Image, ImageDraw, ImageFilter, ImageFont
+from PIL import Image, ImageDraw, ImageFont
 
 from .. import legacy
 

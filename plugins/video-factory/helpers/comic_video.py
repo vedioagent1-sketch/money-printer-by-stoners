@@ -234,7 +234,7 @@ def card_frames(n, W, H, beat):
         _PAPER[paper_key] = Image.fromarray(np.clip(base, 0, 255).astype(np.uint8))
     text, stamp = beat.get('text', ''), beat.get('stamp', '')
     size = int(min(W, H) * (.085 if H > W else .085))
-    f = ImageFont.truetype(_media('font'), size); fs = ImageFont.truetype(_media('font'), int(size * .8))
+    f = ImageFont.truetype(_media('font'), size)
     # wrap to ~80% width
     g0 = ImageDraw.Draw(_PAPER[paper_key].copy())
     words, lines, cur = text.split(), [], ''

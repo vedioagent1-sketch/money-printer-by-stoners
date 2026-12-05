@@ -8,7 +8,6 @@ frozen shots, the longest stretch without a cut. Compared with REFERENCE, measur
 a new framing about every 2.5-3 s, characters acting in every shot, the camera mostly still, never a long hold.
 """
 import json
-import re
 import subprocess
 import sys
 

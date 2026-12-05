@@ -62,8 +62,6 @@ def _capture_page(neo, url, folder, tag, portrait, limit):
 def capture(url, folder, portrait=False, neo=None):
     """Sections of the home page and up to 4 key sub-pages: [{file, url, y, text}]."""
     if neo is None:
-        import sys
-        from .. import legacy
         from neo_transport import Neo
         neo = Neo()
     Path(folder).mkdir(parents=True, exist_ok=True)

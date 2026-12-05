@@ -68,14 +68,6 @@ def stock_face(clip):
     return hit
 
 
-def _ahash(path):
-    from PIL import Image
-    import numpy as np
-    from sections.common import ahash
-    with Image.open(path) as image:
-        return np.asarray(ahash(image), dtype=bool)
-
-
 def collect(job, plan, vid, log=print, progress=None):
     from sections.platform.paths import add_import_paths
     add_import_paths()

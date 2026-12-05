@@ -567,25 +567,3 @@ def revise(directed, timing, words, records, casts, brief, evidence, *, ask=None
     ledger.append({'stage': 'revision-accepted', 'changed_scenes': changed, 'critique': answer['critique']})
     return {**directed, **_prepare(merged, credits, font, label), 'direction_raw': merged,
             'revision': {'critique': answer['critique'], 'changed': changed}}, ledger
-
-
-def evidence_strips(video, scenes, out_dir, per_scene=8):
-    """Representative motion progression per scene (not one still): `per_scene` evenly spaced frames tiled left to
-    right, plus a whole-film contact sheet at ~2 fps. Returns the evidence dict for `revise`."""
-    import subprocess
-    from pathlib import Path
-    out = Path(out_dir)
-    out.mkdir(parents=True, exist_ok=True)
-    frames = []
-    for s in scenes:
-        a, b = s['span']
-        picks = sorted({a + round(i * (b - 1 - a) / (per_scene - 1)) for i in range(per_scene)})
-        sel = '+'.join(f'eq(n\\,{n})' for n in picks)
-        f = out / f"scene-{s['id']}.jpg"
-        subprocess.run(['ffmpeg', '-nostdin', '-v', 'error', '-y', '-threads', '1', '-i', str(video), '-vf',
-                        f'select={sel},scale=180:320,tile={len(picks)}x1', '-frames:v', '1', '-q:v', '3', str(f)], check=True)
-        frames.append({'scene': s['id'], 'file': str(f), 'frames': picks})
-    sheet = out / 'contact-sheet.jpg'
-    subprocess.run(['ffmpeg', '-nostdin', '-v', 'error', '-y', '-threads', '1', '-i', str(video), '-vf',
-                    "select='not(mod(n\\,15))',scale=108:192,tile=10x5", '-frames:v', '1', '-q:v', '3', str(sheet)], check=True)
-    return {'frames': frames, 'sheet': str(sheet)}

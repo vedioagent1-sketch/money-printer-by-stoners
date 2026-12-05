@@ -13,7 +13,6 @@ python tiktok_de.py status
 import datetime as dt
 import json
 import re
-import subprocess
 import sys
 from pathlib import Path
 

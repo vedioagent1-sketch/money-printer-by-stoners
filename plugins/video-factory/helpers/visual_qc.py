@@ -8,7 +8,6 @@
 Usage: python visual_qc.py VIDEO [--samples 48] [--json OUT]
 """
 import json
-import subprocess
 import sys
 from pathlib import Path
 
@@ -89,7 +88,6 @@ def analyse(path, samples=None, ignore_until=None):
 
     # An overlay pixel is an edge in >=70% of samples while the underlying picture changes.
     # Watermarks often cover only one source segment, so test sliding windows of samples.
-    stack = np.stack(grays)
     hh, ww = grays[0].shape
     window = min(4, len(grays))
     regions = {k: 0.0 for k in REGIONS}

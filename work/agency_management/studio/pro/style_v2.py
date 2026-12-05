@@ -20,7 +20,6 @@ import math
 import random
 import subprocess
 from functools import lru_cache
-from pathlib import Path
 
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps

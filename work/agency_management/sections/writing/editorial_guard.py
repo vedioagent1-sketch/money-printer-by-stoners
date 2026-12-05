@@ -24,7 +24,6 @@ from typing import Any
 LEDGER = 'editorial_ledger.json'
 MAX_REPAIR_ROUNDS_PER_JOB = 3          # automatic critic->rewrite rounds over the whole life of a job
 KINDS = ('factual', 'craft', 'preference')
-RECOVERY = ('fix_facts', 'targeted_operator_revision', 'simplify_angle', 'new_topic', 'ai_budget')
 
 
 # ---------------------------------------------------------------- duration-aware story complexity

@@ -8,7 +8,6 @@ import sys
 import tempfile
 from pathlib import Path
 
-from .. import legacy
 from ..state import read_json
 from . import audio
 

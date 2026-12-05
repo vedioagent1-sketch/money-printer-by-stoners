@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 from PIL import Image
 
-from studio.scene91 import assets, character, director91, episode, performance as P
+from studio.scene91 import assets, director91, episode, performance as P
 from studio.scene91.character import Joint
 
 FONT = next((p for p in (Path(__file__).resolve().parents[3] / 'comic_pipeline' / 'fonts' / 'Anton-Regular.ttf',

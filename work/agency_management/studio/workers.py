@@ -5,7 +5,6 @@ step writes reports/<stage>.result.json. The pid lives in state.json, so a resta
 again instead of starting it twice (this replaces render.lock / .writer_lock).
 """
 import importlib
-import json
 import os
 import subprocess
 import sys

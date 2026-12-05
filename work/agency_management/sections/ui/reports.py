@@ -25,9 +25,6 @@ STAGE_NAMES = {'research': 'Researching sources', 'script': 'Writing the chapter
 FIXES = HERE / 'Fix_Journal.jsonl'
 
 
-ORDER = ['DETECTED', 'FIXING', 'VERIFYING', 'FIXED']
-
-
 def log_events(n: Any = 4000) -> Any:
     try:
         lines = LOG.read_text(encoding='utf-8', errors='replace').splitlines()[-n:]

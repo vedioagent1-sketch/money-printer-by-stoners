@@ -24,7 +24,7 @@ SOURCES = ROOT / 'work' / 'sources'
 
 
 def slug(s):
-    import section_support  # initializes helper imports for the standalone command
+    import section_support  # noqa: F401 - loading it sets up the factory's import paths
     from sections.common import slug as section_slug
     return section_slug(s)
 
